@@ -57,6 +57,35 @@ jobs:
                   1,
               )
           p.write_text(txt, encoding="utf-8")
+
+          # Ensure plugin subprojects (e.g. file_picker) compile against Android SDK 36+
+          kts = pathlib.Path("android/build.gradle.kts")
+          if kts.exists():
+              patch = (
+                  'subprojects {\n'
+                  '    afterEvaluate {\n'
+                  '        if (plugins.hasPlugin("com.android.library")) {\n'
+                  '            val ext = extensions.findByName("android")\n'
+                  '            if (ext != null) {\n'
+                  '                try {\n'
+                  '                    ext.javaClass.getMethod("setCompileSdk", Integer::class.java).invoke(ext, 36)\n'
+                  '                } catch (_: Exception) {\n'
+                  '                    try {\n'
+                  '                        ext.javaClass.getMethod("compileSdkVersion", Int::class.javaPrimitiveType).invoke(ext, 36)\n'
+                  '                    } catch (_: Exception) {}\n'
+                  '                }\n'
+                  '            }\n'
+                  '        }\n'
+                  '    }\n'
+                  '}\n\n'
+              )
+              orig = kts.read_text(encoding="utf-8")
+              marker = 'subprojects {\n    project.evaluationDependsOn(":app")'
+              if marker in orig:
+                  orig = orig.replace(marker, patch + marker, 1)
+              else:
+                  orig = orig + '\n' + patch
+              kts.write_text(orig, encoding="utf-8")
           PY
 
       - name: Analyze & Build Android APK
