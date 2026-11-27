@@ -600,4 +600,155 @@ class ReadApiService {
       'id': bookmarkId,
     });
   }
+
+  Future<Map<String, dynamic>> uploadLocalBook({
+    required String baseUrl,
+    required String accessToken,
+    required String fileName,
+    required List<int> bytes,
+  }) async {
+    final uri = _buildUri(baseUrl, '/importBookPreview', {
+      'accessToken': accessToken,
+    });
+    final request = http.MultipartRequest('POST', uri);
+    request.files.add(
+      http.MultipartFile.fromBytes(
+        'file',
+        bytes,
+        filename: fileName,
+      ),
+    );
+    final streamed = await _client
+        .send(request)
+        .timeout(const Duration(seconds: 90));
+    final response = await http.Response.fromStream(streamed);
+    final data = _parseJsonResponse(response);
+    if (data is Map<String, dynamic>) {
+      return data;
+    }
+    return {};
+  }
+
+  Future<void> saveBookInfo({
+    required String baseUrl,
+    required String accessToken,
+    required BookItem book,
+  }) async {
+    await _postJson(
+      baseUrl,
+      '/saveBookInfo',
+      {'accessToken': accessToken},
+      book.toSearchBookJson(),
+    );
+  }
+
+  Future<String> uploadCoverImage({
+    required String baseUrl,
+    required String accessToken,
+    required String fileName,
+    required List<int> bytes,
+  }) async {
+    final uri = _buildUri(baseUrl, '/uploadimage', {
+      'accessToken': accessToken,
+    });
+    final request = http.MultipartRequest('POST', uri);
+    request.files.add(
+      http.MultipartFile.fromBytes(
+        'file',
+        bytes,
+        filename: fileName,
+      ),
+    );
+    final streamed = await _client
+        .send(request)
+        .timeout(const Duration(seconds: 30));
+    final response = await http.Response.fromStream(streamed);
+    final data = _parseJsonResponse(response);
+    var url = (data ?? '').toString().trim();
+    if (url.startsWith('http//assets/')) {
+      url = '${normalizeBaseUrl(baseUrl)}/${url.substring('http//'.length)}';
+    }
+    return url;
+  }
+
+  Future<List<ReplaceRuleItem>> getReplaceRules({
+    required String baseUrl,
+    required String accessToken,
+  }) async {
+    final pageMeta = await _get(baseUrl, '/getReplaceRulesPage', {
+      'accessToken': accessToken,
+    });
+    if (pageMeta is! Map) return [];
+    final totalPages = (pageMeta['page'] as num?)?.toInt() ?? 1;
+    final md5 = (pageMeta['md5'] ?? '').toString();
+    final all = <ReplaceRuleItem>[];
+    for (var p = 1; p <= totalPages; p++) {
+      final list = await _get(baseUrl, '/getReplaceRulesNew', {
+        'accessToken': accessToken,
+        'md5': md5,
+        'page': p.toString(),
+      });
+      if (list is List) {
+        all.addAll(
+          list
+              .whereType<Map<String, dynamic>>()
+              .map(ReplaceRuleItem.fromJson),
+        );
+      }
+    }
+    return all;
+  }
+
+  Future<void> addOrUpdateReplaceRule({
+    required String baseUrl,
+    required String accessToken,
+    required ReplaceRuleItem rule,
+  }) async {
+    await _postJson(
+      baseUrl,
+      '/addReplaceRule',
+      {'accessToken': accessToken},
+      rule.toJson(),
+    );
+  }
+
+  Future<void> toggleReplaceRule({
+    required String baseUrl,
+    required String accessToken,
+    required String id,
+    required bool enabled,
+  }) async {
+    await _get(baseUrl, '/stopReplaceRules', {
+      'accessToken': accessToken,
+      'id': id,
+      'st': enabled ? '1' : '0',
+    });
+  }
+
+  Future<void> deleteReplaceRule({
+    required String baseUrl,
+    required String accessToken,
+    required String id,
+  }) async {
+    await _get(baseUrl, '/delReplaceRule', {
+      'accessToken': accessToken,
+      'id': id,
+    });
+  }
+
+  Future<String> importReplaceRulesJson({
+    required String baseUrl,
+    required String accessToken,
+    required String rawJson,
+  }) async {
+    final trimmed = rawJson.trim();
+    final isArray = trimmed.startsWith('[');
+    final env = await _postRawBody(
+      baseUrl,
+      isArray ? '/saverules' : '/saverule',
+      {'accessToken': accessToken},
+      trimmed,
+    );
+    return (env['errorMsg'] ?? '导入成功').toString();
+  }
 }

@@ -152,6 +152,9 @@ class _ReaderPageState extends State<ReaderPage> {
         bookName: _book.name,
         useReplaceRule: _useReplaceRule,
       );
+      if (list.isNotEmpty) {
+        await widget.appState.offlineCache.saveChapters(_book.bookUrl, list);
+      }
       if (!mounted) return;
       _chapters = list;
       if (_chapterIndex >= _chapters.length && _chapters.isNotEmpty) {
@@ -160,7 +163,19 @@ class _ReaderPageState extends State<ReaderPage> {
       if (_chapterIndex < 0) _chapterIndex = 0;
       await _loadChapter(_chapterIndex, initialRatio: _book.durChapterPos);
     } catch (e) {
+      // Offline fallback: load cached chapter list from local disk.
+      final cachedChapters =
+          await widget.appState.offlineCache.loadChapters(_book.bookUrl);
       if (!mounted) return;
+      if (cachedChapters.isNotEmpty) {
+        _chapters = cachedChapters;
+        if (_chapterIndex >= _chapters.length) {
+          _chapterIndex = _chapters.length - 1;
+        }
+        if (_chapterIndex < 0) _chapterIndex = 0;
+        await _loadChapter(_chapterIndex, initialRatio: _book.durChapterPos);
+        return;
+      }
       setState(() {
         _loading = false;
         _error = '加载目录失败: $e';
@@ -187,10 +202,19 @@ class _ReaderPageState extends State<ReaderPage> {
     });
 
     try {
-      String text;
+      String? text;
       if (!forceRefresh && _contentCache.containsKey(index)) {
-        text = _contentCache[index]!;
-      } else {
+        text = _contentCache[index];
+      }
+      if (text == null && !forceRefresh) {
+        final diskText = await widget.appState.offlineCache
+            .loadChapterContent(_book.bookUrl, index);
+        if (diskText != null && diskText.isNotEmpty) {
+          text = diskText;
+          _contentCache[index] = diskText;
+        }
+      }
+      if (text == null) {
         text = await widget.appState.api.getBookContent(
           baseUrl: s.baseUrl,
           accessToken: s.accessToken,
@@ -202,6 +226,8 @@ class _ReaderPageState extends State<ReaderPage> {
           forceRefresh: forceRefresh,
         );
         _contentCache[index] = text;
+        await widget.appState.offlineCache
+            .saveChapterContent(_book.bookUrl, index, text);
       }
 
       if (!mounted) return;
@@ -264,6 +290,8 @@ class _ReaderPageState extends State<ReaderPage> {
         useReplaceRule: _useReplaceRule,
       );
       _contentCache[index] = text;
+      await widget.appState.offlineCache
+          .saveChapterContent(_book.bookUrl, index, text);
     } catch (_) {}
   }
 
@@ -1060,6 +1088,8 @@ class _ReaderPageState extends State<ReaderPage> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      barrierColor: Colors.transparent,
+      elevation: 8,
       showDragHandle: true,
       builder: (ctx) {
         return DefaultTabController(
@@ -1074,7 +1104,7 @@ class _ReaderPageState extends State<ReaderPage> {
               final cs = Theme.of(ctx).colorScheme;
 
               return SizedBox(
-                height: MediaQuery.of(ctx).size.height * 0.68,
+                height: MediaQuery.of(ctx).size.height * 0.38,
                 child: Column(
                   children: [
                     const TabBar(
@@ -1772,6 +1802,428 @@ class _ReaderPageState extends State<ReaderPage> {
     return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
   }
 
+  void _showParagraphActions(String paragraphText) {
+    final trimmed = paragraphText.trim();
+    if (trimmed.isEmpty) return;
+
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  trimmed,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                      ),
+                ),
+                const SizedBox(height: 12),
+                const Divider(height: 1),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.auto_fix_high_rounded),
+                  title: const Text('一键去广告（新建净化替换规则）'),
+                  subtitle: const Text('同步到 NAS，自动隐藏该广告文本'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showQuickReplaceRuleDialog(trimmed);
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.copy_rounded),
+                  title: const Text('复制本段文字'),
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    await Clipboard.setData(ClipboardData(text: trimmed));
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('已复制到剪贴板')),
+                      );
+                    }
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.bookmark_add_outlined),
+                  title: const Text('在此添加云端书签'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _addCurrentBookmark();
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showQuickReplaceRuleDialog(String initialPattern) {
+    final nameCtrl = TextEditingController(
+      text: '去广告-${_book.name}-${DateTime.now().millisecondsSinceEpoch % 10000}',
+    );
+    final patternCtrl = TextEditingController(text: initialPattern);
+    final replaceCtrl = TextEditingController();
+    var onlyThisBook = true;
+    var isRegex = false;
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDlgState) {
+            return AlertDialog(
+              title: const Text('一键去广告 / 净化替换'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '规则名称',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: patternCtrl,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: '要隐藏的广告内容（可手动精简）',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: replaceCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '替换为（留空即删除）',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('仅作用于《${_book.name}》'),
+                      value: onlyThisBook,
+                      onChanged: (v) =>
+                          setDlgState(() => onlyThisBook = v == true),
+                    ),
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('使用正则表达式'),
+                      value: isRegex,
+                      onChanged: (v) => setDlgState(() => isRegex = v == true),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    final pattern = patternCtrl.text;
+                    final name = nameCtrl.text.trim();
+                    if (name.isEmpty || pattern.isEmpty) return;
+                    Navigator.pop(ctx);
+                    final s = widget.appState.server;
+                    try {
+                      await widget.appState.api.addOrUpdateReplaceRule(
+                        baseUrl: s.baseUrl,
+                        accessToken: s.accessToken,
+                        rule: ReplaceRuleItem(
+                          name: name,
+                          pattern: pattern,
+                          replacement: replaceCtrl.text,
+                          scope: onlyThisBook ? _book.name : '',
+                          scopeContent: true,
+                          isRegex: isRegex,
+                          isEnabled: true,
+                        ),
+                      );
+                      _useReplaceRule = true;
+                      _contentCache.remove(_chapterIndex);
+                      await widget.appState.offlineCache
+                          .clearBookCache(_book.bookUrl);
+                      await _loadChapter(_chapterIndex, forceRefresh: false);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('已添加净化规则并刷新本章')),
+                        );
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('添加失败: $e')),
+                        );
+                      }
+                    }
+                  },
+                  child: const Text('保存并净化'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _showOfflineCacheSheet() async {
+    final total = _chapters.length;
+    var cached = await widget.appState.offlineCache
+        .cachedChapterCount(_book.bookUrl);
+    if (!mounted) return;
+
+    var running = false;
+    var cancelled = false;
+    var done = 0;
+    var targetCount = 0;
+
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            Future<void> startCache(int count) async {
+              if (running || total == 0) return;
+              final s = widget.appState.server;
+              if (!s.isValid) return;
+
+              final end = (_chapterIndex + count).clamp(0, total);
+              final indices = <int>[];
+              for (var i = _chapterIndex; i < end; i++) {
+                final has = await widget.appState.offlineCache
+                    .hasChapterContent(_book.bookUrl, i);
+                if (!has) indices.add(i);
+              }
+              if (indices.isEmpty) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('所选范围的章节已全部缓存过')),
+                  );
+                }
+                return;
+              }
+
+              setModalState(() {
+                running = true;
+                cancelled = false;
+                done = 0;
+                targetCount = indices.length;
+              });
+
+              await widget.appState.offlineCache
+                  .saveChapters(_book.bookUrl, _chapters);
+
+              for (final idx in indices) {
+                if (cancelled) break;
+                try {
+                  final text = await widget.appState.api.getBookContent(
+                    baseUrl: s.baseUrl,
+                    accessToken: s.accessToken,
+                    bookSourceUrl: _book.origin,
+                    url: _book.bookUrl,
+                    index: idx,
+                    bookName: _book.name,
+                    useReplaceRule: _useReplaceRule,
+                  );
+                  await widget.appState.offlineCache
+                      .saveChapterContent(_book.bookUrl, idx, text);
+                  _contentCache[idx] = text;
+                } catch (_) {}
+                done++;
+                if (ctx.mounted) setModalState(() {});
+              }
+
+              cached = await widget.appState.offlineCache
+                  .cachedChapterCount(_book.bookUrl);
+              if (ctx.mounted) {
+                setModalState(() => running = false);
+              }
+            }
+
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '离线章节缓存（已缓存 $cached / $total 章）',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '缓存到手机本地后，坐地铁/断网也能流畅阅读本书',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    if (running) ...[
+                      LinearProgressIndicator(
+                        value: targetCount > 0 ? done / targetCount : null,
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('正在缓存 $done / $targetCount 章...'),
+                          TextButton(
+                            onPressed: () => cancelled = true,
+                            child: const Text('停止'),
+                          ),
+                        ],
+                      ),
+                    ] else
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: () => startCache(50),
+                            icon: const Icon(Icons.download_rounded),
+                            label: const Text('缓存后续 50 章'),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: () => startCache(total),
+                            icon: const Icon(Icons.download_for_offline_outlined),
+                            label: const Text('缓存剩余全部'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              await widget.appState.offlineCache
+                                  .clearBookCache(_book.bookUrl);
+                              _contentCache.clear();
+                              cached = 0;
+                              if (ctx.mounted) setModalState(() {});
+                            },
+                            icon: const Icon(Icons.delete_outline_rounded),
+                            label: const Text('清除本书缓存'),
+                          ),
+                        ],
+                      ),
+                    if (!running && cached > 0) ...[
+                      const SizedBox(height: 16),
+                      const Divider(height: 1),
+                      const SizedBox(height: 12),
+                      const Text(
+                        '导出本地缓存为电子书（含书名、作者、简介与封面）',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: () async {
+                              Navigator.pop(ctx);
+                              await _exportCachedBook(format: 'mobi');
+                            },
+                            icon: const Icon(Icons.tablet_android_rounded),
+                            label: const Text('导出 MOBI (Kindle)'),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: () async {
+                              Navigator.pop(ctx);
+                              await _exportCachedBook(format: 'epub');
+                            },
+                            icon: const Icon(Icons.book_outlined),
+                            label: const Text('导出 EPUB'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              Navigator.pop(ctx);
+                              await _exportCachedBook(format: 'txt');
+                            },
+                            icon: const Icon(Icons.description_outlined),
+                            label: const Text('导出 TXT'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _exportCachedBook({required String format}) async {
+    try {
+      final hint = format == 'mobi'
+          ? '正在打包 Kindle MOBI（含封面与可点击目录）...'
+          : (format == 'epub' ? '正在打包 EPUB（含封面与目录）...' : '正在生成 TXT...');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(hint)));
+      final res = format == 'mobi'
+          ? await widget.appState.exporter.exportMobi(
+              book: _book,
+              resolvedCoverUrl: widget.appState.resolveCover(_book.coverUrl),
+              fallbackChapters: _chapters,
+            )
+          : (format == 'epub'
+              ? await widget.appState.exporter.exportEpub(
+                  book: _book,
+                  resolvedCoverUrl: widget.appState.resolveCover(_book.coverUrl),
+                  fallbackChapters: _chapters,
+                )
+              : await widget.appState.exporter.exportTxt(
+                  book: _book,
+                  fallbackChapters: _chapters,
+                ));
+      final savedPath = await FilePicker.platform.saveFile(
+        dialogTitle: '保存导出的电子书',
+        fileName: res.fileName,
+        bytes: res.bytes,
+      );
+      if (!mounted) return;
+      if (savedPath != null && savedPath.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '已导出 ${res.fileName}（共 ${res.exportedChapters} 章）',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('导出失败: $e')),
+        );
+      }
+    }
+  }
+
   Widget _buildPageBlockWidget(
     _PageBlock block,
     ReaderSettings settings,
@@ -1780,24 +2232,27 @@ class _ReaderPageState extends State<ReaderPage> {
     final style = block.isTitle
         ? _titleTextStyle(settings, preset.text)
         : _bodyTextStyle(settings, preset.text);
-    return Padding(
-      padding: EdgeInsets.only(bottom: block.bottomSpacing),
-      child: RichText(
-        textScaler: TextScaler.noScaling,
-        textAlign: block.isTitle
-            ? TextAlign.left
-            : (settings.justifyText ? TextAlign.justify : TextAlign.left),
-        text: TextSpan(
-          style: style,
-          children: [
-            if (block.indentWidth > 0)
-              WidgetSpan(
-                alignment: PlaceholderAlignment.baseline,
-                baseline: TextBaseline.alphabetic,
-                child: SizedBox(width: block.indentWidth, height: 1),
-              ),
-            TextSpan(text: block.text),
-          ],
+    return GestureDetector(
+      onLongPress: block.isTitle ? null : () => _showParagraphActions(block.text),
+      child: Padding(
+        padding: EdgeInsets.only(bottom: block.bottomSpacing),
+        child: RichText(
+          textScaler: TextScaler.noScaling,
+          textAlign: block.isTitle
+              ? TextAlign.left
+              : (settings.justifyText ? TextAlign.justify : TextAlign.left),
+          text: TextSpan(
+            style: style,
+            children: [
+              if (block.indentWidth > 0)
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.baseline,
+                  baseline: TextBaseline.alphabetic,
+                  child: SizedBox(width: block.indentWidth, height: 1),
+                ),
+              TextSpan(text: block.text),
+            ],
+          ),
         ),
       ),
     );
@@ -2109,6 +2564,11 @@ class _ReaderPageState extends State<ReaderPage> {
                     ),
                   ],
                 ),
+              ),
+              IconButton(
+                tooltip: '离线缓存章节',
+                icon: const Icon(Icons.download_for_offline_outlined),
+                onPressed: _showOfflineCacheSheet,
               ),
               IconButton(
                 tooltip: '添加云端书签',

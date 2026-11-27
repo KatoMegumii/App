@@ -58,6 +58,7 @@ class BookItem {
   final int durChapterIndex;
   final double durChapterPos;
   final int durChapterTime;
+  final int latestChapterTime;
   final String wordCount;
   final bool useReplaceRule;
   final int type;
@@ -79,6 +80,7 @@ class BookItem {
     this.durChapterIndex = 0,
     this.durChapterPos = 0.0,
     this.durChapterTime = 0,
+    this.latestChapterTime = 0,
     this.wordCount = '',
     this.useReplaceRule = true,
     this.type = 0,
@@ -171,6 +173,7 @@ class BookItem {
       durChapterIndex: _toInt(json['durChapterIndex']),
       durChapterPos: _toDouble(json['durChapterPos']),
       durChapterTime: _toInt(json['durChapterTime']),
+      latestChapterTime: _toInt(json['latestChapterTime']),
       wordCount: (json['wordCount'] ?? '').toString(),
       useReplaceRule: json['useReplaceRule'] == null
           ? true
@@ -309,6 +312,99 @@ class BookmarkItem {
       chapterPos: BookItem._toDouble(json['cpos']),
     );
   }
+}
+
+class ReplaceRuleItem {
+  final String id;
+  final String name;
+  final String groupName;
+  final String pattern;
+  final String replacement;
+  final String scope;
+  final bool scopeTitle;
+  final bool scopeContent;
+  final String excludeScope;
+  final bool isEnabled;
+  final bool isRegex;
+
+  const ReplaceRuleItem({
+    this.id = '',
+    required this.name,
+    this.groupName = '',
+    required this.pattern,
+    this.replacement = '',
+    this.scope = '',
+    this.scopeTitle = false,
+    this.scopeContent = true,
+    this.excludeScope = '',
+    this.isEnabled = true,
+    this.isRegex = false,
+  });
+
+  ReplaceRuleItem copyWith({
+    String? id,
+    String? name,
+    String? groupName,
+    String? pattern,
+    String? replacement,
+    String? scope,
+    bool? scopeTitle,
+    bool? scopeContent,
+    String? excludeScope,
+    bool? isEnabled,
+    bool? isRegex,
+  }) {
+    return ReplaceRuleItem(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      groupName: groupName ?? this.groupName,
+      pattern: pattern ?? this.pattern,
+      replacement: replacement ?? this.replacement,
+      scope: scope ?? this.scope,
+      scopeTitle: scopeTitle ?? this.scopeTitle,
+      scopeContent: scopeContent ?? this.scopeContent,
+      excludeScope: excludeScope ?? this.excludeScope,
+      isEnabled: isEnabled ?? this.isEnabled,
+      isRegex: isRegex ?? this.isRegex,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        if (id.isNotEmpty) 'id': id,
+        'name': name,
+        'groupname': groupName,
+        'pattern': pattern,
+        'replacement': replacement,
+        'scope': scope,
+        'scopeTitle': scopeTitle,
+        'scopeContent': scopeContent,
+        'excludeScope': excludeScope,
+        'isEnabled': isEnabled,
+        'isRegex': isRegex,
+        'timeoutMillisecond': 3000,
+      };
+
+  factory ReplaceRuleItem.fromJson(Map<String, dynamic> json) {
+    return ReplaceRuleItem(
+      id: (json['id'] ?? '').toString(),
+      name: (json['name'] ?? '').toString(),
+      groupName: (json['groupname'] ?? json['group'] ?? '').toString(),
+      pattern: (json['pattern'] ?? '').toString(),
+      replacement: (json['replacement'] ?? '').toString(),
+      scope: (json['scope'] ?? '').toString(),
+      scopeTitle: json['scopeTitle'] == true,
+      scopeContent: json['scopeContent'] != false,
+      excludeScope: (json['excludeScope'] ?? '').toString(),
+      isEnabled: json['isEnabled'] != false,
+      isRegex: json['isRegex'] == true,
+    );
+  }
+}
+
+enum BookshelfSortMode {
+  recentRead,
+  recentUpdate,
+  bookName,
 }
 
 class CustomFontItem {

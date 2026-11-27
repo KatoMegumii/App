@@ -1,8 +1,10 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../widgets/book_cover.dart';
 import 'book_detail_page.dart';
+import 'edit_book_info_page.dart';
 import 'reader_page.dart';
 import 'search_page.dart';
 
@@ -16,17 +18,105 @@ class BookshelfPage extends StatefulWidget {
 }
 
 class _BookshelfPageState extends State<BookshelfPage> {
-  String _selectedGroup = '全部';
+  String? _selectedGroup;
+  bool _uploadingBook = false;
 
   List<BookItem> _filteredBooks() {
-    final all = widget.appState.bookshelf;
-    if (_selectedGroup == '全部') return all;
-    if (_selectedGroup == '未读') {
-      return all
-          .where((b) => b.unreadCount > 0 || b.durChapterIndex == 0)
-          .toList();
-    }
+    final all = widget.appState.sortedBooks(widget.appState.bookshelf);
+    if (_selectedGroup == null || _selectedGroup!.isEmpty) return all;
     return all.where((b) => b.bookgroup == _selectedGroup).toList();
+  }
+
+  void _showBookshelfDisplaySheet() {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        return AnimatedBuilder(
+          animation: widget.appState,
+          builder: (_, __) {
+            final state = widget.appState;
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '书架布局与排序',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('展示方式', style: TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<bool>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(value: true, label: Text('封面网格')),
+                          ButtonSegment(value: false, label: Text('详细列表')),
+                        ],
+                        selected: {state.isGridView},
+                        onSelectionChanged: (v) => state.setGridView(v.first),
+                      ),
+                    ),
+                    if (state.isGridView) ...[
+                      const SizedBox(height: 14),
+                      const Text('网格列数', style: TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<int>(
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(value: 2, label: Text('2 列')),
+                            ButtonSegment(value: 3, label: Text('3 列')),
+                            ButtonSegment(value: 4, label: Text('4 列')),
+                          ],
+                          selected: {state.gridColumns},
+                          onSelectionChanged: (v) =>
+                              state.setGridColumns(v.first),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    const Text('排序方式', style: TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<BookshelfSortMode>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(
+                            value: BookshelfSortMode.recentRead,
+                            label: Text('最近阅读'),
+                          ),
+                          ButtonSegment(
+                            value: BookshelfSortMode.recentUpdate,
+                            label: Text('最近更新'),
+                          ),
+                          ButtonSegment(
+                            value: BookshelfSortMode.bookName,
+                            label: Text('书名'),
+                          ),
+                        ],
+                        selected: {state.sortMode},
+                        onSelectionChanged: (v) => state.setSortMode(v.first),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   void _openReader(BookItem book) {
@@ -43,6 +133,201 @@ class _BookshelfPageState extends State<BookshelfPage> {
         builder: (_) => BookDetailPage(appState: widget.appState, book: book),
       ),
     );
+  }
+
+  void _openEditInfo(BookItem book) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => EditBookInfoPage(appState: widget.appState, book: book),
+      ),
+    );
+  }
+
+  Future<void> _showExportBookDialog(BookItem book) async {
+    final cachedCount =
+        await widget.appState.offlineCache.cachedChapterCount(book.bookUrl);
+    if (!mounted) return;
+    if (cachedCount == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('本书还没有本地缓存章节，请先打开阅读器点击顶部「离线缓存」下载章节'),
+        ),
+      );
+      return;
+    }
+
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '导出《${book.name}》（已缓存 $cachedCount 章）',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'MOBI 可通过数据线直接拷入 Kindle Oasis 2 的 documents 文件夹即看（含封面/书名/作者/目录）；EPUB 适合 Apple Books 等阅读器',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await _runExport(book, format: 'mobi');
+                      },
+                      icon: const Icon(Icons.tablet_android_rounded),
+                      label: const Text('导出 MOBI (Kindle)'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await _runExport(book, format: 'epub');
+                      },
+                      icon: const Icon(Icons.book_outlined),
+                      label: const Text('导出 EPUB'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await _runExport(book, format: 'txt');
+                      },
+                      icon: const Icon(Icons.description_outlined),
+                      label: const Text('导出 TXT'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _runExport(BookItem book, {required String format}) async {
+    try {
+      final hint = format == 'mobi'
+          ? '正在打包 Kindle MOBI（含封面与可点击目录）...'
+          : (format == 'epub' ? '正在打包 EPUB（含封面与目录）...' : '正在生成 TXT...');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(hint)));
+      final res = format == 'mobi'
+          ? await widget.appState.exporter.exportMobi(
+              book: book,
+              resolvedCoverUrl: widget.appState.resolveCover(book.coverUrl),
+            )
+          : (format == 'epub'
+              ? await widget.appState.exporter.exportEpub(
+                  book: book,
+                  resolvedCoverUrl: widget.appState.resolveCover(book.coverUrl),
+                )
+              : await widget.appState.exporter.exportTxt(book: book));
+      final savedPath = await FilePicker.platform.saveFile(
+        dialogTitle: '保存导出的电子书',
+        fileName: res.fileName,
+        bytes: res.bytes,
+      );
+      if (!mounted) return;
+      if (savedPath != null && savedPath.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('已导出 ${res.fileName}（共 ${res.exportedChapters} 章）'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('导出失败: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _uploadLocalBook() async {
+    final s = widget.appState.server;
+    if (!s.isValid) return;
+
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['txt', 'epub'],
+        withData: true,
+      );
+      if (result == null || result.files.isEmpty) return;
+      final file = result.files.first;
+      final bytes = file.bytes;
+      if (bytes == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('无法读取文件内容')),
+          );
+        }
+        return;
+      }
+
+      setState(() => _uploadingBook = true);
+      final data = await widget.appState.api.uploadLocalBook(
+        baseUrl: s.baseUrl,
+        accessToken: s.accessToken,
+        fileName: file.name,
+        bytes: bytes,
+      );
+      await widget.appState.refreshAll();
+
+      final chaptersCount =
+          (data['chapters'] is List) ? (data['chapters'] as List).length : 0;
+      BookItem? uploadedBook;
+      if (data['books'] is Map<String, dynamic>) {
+        final rawBook = BookItem.fromJson(data['books'] as Map<String, dynamic>);
+        uploadedBook = widget.appState.bookshelf.firstWhere(
+          (b) => b.bookUrl == rawBook.bookUrl,
+          orElse: () => rawBook,
+        );
+      }
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            chaptersCount > 0
+                ? '上传成功！NAS 后端已自动分章（共 $chaptersCount 章）'
+                : '上传成功！已添加到书架',
+          ),
+        ),
+      );
+      if (uploadedBook != null) {
+        _openEditInfo(uploadedBook);
+      }
+    } catch (e) {
+      if (mounted) {
+        final msg = e.toString().contains('NOT_ALLOW') ||
+                e.toString().contains('不允许')
+            ? '上传失败：请在 NAS 后端管理后台给当前账号开启「允许上传本地书籍」权限'
+            : '上传失败: $e';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg)),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _uploadingBook = false);
+    }
   }
 
   void _showGroupManager() {
@@ -243,6 +528,36 @@ class _BookshelfPageState extends State<BookshelfPage> {
                 },
               ),
               ListTile(
+                leading: Icon(
+                  widget.appState.isPinned(book.bookUrl)
+                      ? Icons.push_pin_rounded
+                      : Icons.push_pin_outlined,
+                ),
+                title: Text(
+                  widget.appState.isPinned(book.bookUrl) ? '取消置顶' : '置顶书籍',
+                ),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await widget.appState.togglePinBook(book.bookUrl);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.edit_note_rounded),
+                title: const Text('编辑书名/作者与封面'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openEditInfo(book);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.ios_share_rounded),
+                title: const Text('导出本地缓存 (MOBI / EPUB / TXT)'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showExportBookDialog(book);
+                },
+              ),
+              ListTile(
                 leading: const Icon(Icons.info_outline_rounded),
                 title: const Text('书籍详情与换源'),
                 onTap: () {
@@ -324,13 +639,10 @@ class _BookshelfPageState extends State<BookshelfPage> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final state = widget.appState;
-    final groupNames = <String>[
-      '全部',
-      '未读',
-      ...state.groups.map((g) => g.name).where((n) => n != '全部'),
-    ];
-    if (!groupNames.contains(_selectedGroup)) {
-      _selectedGroup = '全部';
+    final customGroups =
+        state.groups.map((g) => g.name).where((n) => n != '全部' && n != '未读').toList();
+    if (_selectedGroup != null && !customGroups.contains(_selectedGroup)) {
+      _selectedGroup = null;
     }
     final books = _filteredBooks();
 
@@ -350,6 +662,17 @@ class _BookshelfPageState extends State<BookshelfPage> {
         ),
         actions: [
           IconButton(
+            tooltip: '上传本地书籍 (.txt / .epub)',
+            icon: _uploadingBook
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.upload_file_rounded),
+            onPressed: _uploadingBook ? null : _uploadLocalBook,
+          ),
+          IconButton(
             tooltip: '搜索书籍',
             icon: const Icon(Icons.search_rounded),
             onPressed: () {
@@ -361,13 +684,9 @@ class _BookshelfPageState extends State<BookshelfPage> {
             },
           ),
           IconButton(
-            tooltip: state.isGridView ? '切换为列表视图' : '切换为封面网格',
-            icon: Icon(
-              state.isGridView
-                  ? Icons.view_list_rounded
-                  : Icons.grid_view_rounded,
-            ),
-            onPressed: state.toggleGridView,
+            tooltip: '书架布局与排序',
+            icon: const Icon(Icons.tune_rounded),
+            onPressed: _showBookshelfDisplaySheet,
           ),
           IconButton(
             tooltip: '分组管理',
@@ -378,27 +697,30 @@ class _BookshelfPageState extends State<BookshelfPage> {
       ),
       body: Column(
         children: [
-          SizedBox(
-            height: 48,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              scrollDirection: Axis.horizontal,
-              itemCount: groupNames.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (_, index) {
-                final g = groupNames[index];
-                return FilterChip(
-                  label: Text(g),
-                  selected: _selectedGroup == g,
-                  onSelected: (_) {
-                    setState(() {
-                      _selectedGroup = g;
-                    });
-                  },
-                );
-              },
+          if (_uploadingBook) const LinearProgressIndicator(),
+          if (customGroups.isNotEmpty)
+            SizedBox(
+              height: 48,
+              child: ListView.separated(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                scrollDirection: Axis.horizontal,
+                itemCount: customGroups.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (_, index) {
+                  final g = customGroups[index];
+                  final selected = _selectedGroup == g;
+                  return FilterChip(
+                    label: Text(g),
+                    selected: selected,
+                    onSelected: (_) {
+                      setState(() {
+                        _selectedGroup = selected ? null : g;
+                      });
+                    },
+                  );
+                },
+              ),
             ),
-          ),
           Expanded(
             child: RefreshIndicator(
               onRefresh: state.refreshAll,
@@ -460,13 +782,13 @@ class _BookshelfPageState extends State<BookshelfPage> {
           ),
           const SizedBox(height: 16),
           Text(
-            '当前分组还没有书',
+            _selectedGroup == null ? '书架还是空的' : '该分组还没有书',
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
           Text(
-            '点击右上角搜索图标搜书，或去「发现」逛逛',
+            '点击右上角搜书或上传本地 TXT/EPUB',
             textAlign: TextAlign.center,
             style: TextStyle(color: cs.onSurfaceVariant),
           ),
@@ -477,17 +799,18 @@ class _BookshelfPageState extends State<BookshelfPage> {
     if (state.isGridView) {
       return GridView.builder(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
-        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: 136,
-          mainAxisSpacing: 16,
-          crossAxisSpacing: 14,
-          childAspectRatio: 0.56,
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: state.gridColumns,
+          mainAxisSpacing: 14,
+          crossAxisSpacing: 12,
+          childAspectRatio: state.gridColumns == 4 ? 0.52 : 0.56,
         ),
         itemCount: books.length,
         itemBuilder: (_, index) {
           final book = books[index];
           return _GridBookCard(
             book: book,
+            isPinned: state.isPinned(book.bookUrl),
             coverUrl: state.resolveCover(book.coverUrl),
             onTap: () => _openReader(book),
             onLongPress: () => _showBookActions(book),
@@ -504,6 +827,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
         final book = books[index];
         return _ListBookCard(
           book: book,
+          isPinned: state.isPinned(book.bookUrl),
           coverUrl: state.resolveCover(book.coverUrl),
           onTap: () => _openReader(book),
           onLongPress: () => _showBookActions(book),
@@ -515,12 +839,14 @@ class _BookshelfPageState extends State<BookshelfPage> {
 
 class _GridBookCard extends StatelessWidget {
   final BookItem book;
+  final bool isPinned;
   final String coverUrl;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
 
   const _GridBookCard({
     required this.book,
+    required this.isPinned,
     required this.coverUrl,
     required this.onTap,
     required this.onLongPress,
@@ -554,6 +880,23 @@ class _GridBookCard extends StatelessWidget {
                     );
                   },
                 ),
+                if (isPinned)
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: cs.tertiaryContainer.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(
+                        Icons.push_pin_rounded,
+                        size: 12,
+                        color: cs.onTertiaryContainer,
+                      ),
+                    ),
+                  ),
                 if (unread > 0)
                   Positioned(
                     top: 6,
@@ -609,12 +952,14 @@ class _GridBookCard extends StatelessWidget {
 
 class _ListBookCard extends StatelessWidget {
   final BookItem book;
+  final bool isPinned;
   final String coverUrl;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
 
   const _ListBookCard({
     required this.book,
+    required this.isPinned,
     required this.coverUrl,
     required this.onTap,
     required this.onLongPress,
@@ -652,6 +997,14 @@ class _ListBookCard extends StatelessWidget {
                   children: [
                     Row(
                       children: [
+                        if (isPinned) ...[
+                          Icon(
+                            Icons.push_pin_rounded,
+                            size: 14,
+                            color: cs.primary,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
                         Expanded(
                           child: Text(
                             book.name,

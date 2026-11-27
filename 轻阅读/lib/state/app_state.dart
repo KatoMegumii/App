@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
+import '../services/book_export_service.dart';
 import '../services/font_manager.dart';
+import '../services/offline_cache_service.dart';
 import '../services/read_api_service.dart';
 
 class SeedColorOption {
@@ -35,13 +37,19 @@ class AppState extends ChangeNotifier {
   static const _kUseCustomSeedKey = 'use_custom_seed_v1';
   static const _kCustomSeedColorKey = 'custom_seed_color_v1';
   static const _kGridViewKey = 'bookshelf_grid_view_v1';
+  static const _kGridColumnsKey = 'bookshelf_grid_columns_v1';
+  static const _kSortModeKey = 'bookshelf_sort_mode_v1';
+  static const _kPinnedBooksKey = 'bookshelf_pinned_books_v1';
   static const _kReaderSettingsKey = 'reader_settings_v2';
   static const _kSearchHistoryKey = 'search_history_v1';
   static const _kCustomFontsKey = 'custom_fonts_v1';
   static const _kReadingStatsKey = 'reading_stats_v1';
+  static const _kDailyReadSecondsKey = 'daily_read_seconds_v1';
 
   final ReadApiService api = ReadApiService();
   final FontManager fontManager = FontManager();
+  final OfflineCacheService offlineCache = OfflineCacheService();
+  late final BookExportService exporter = BookExportService(offlineCache);
 
   bool initialized = false;
   ServerConfig server = const ServerConfig();
@@ -52,10 +60,14 @@ class AppState extends ChangeNotifier {
   int customSeedColorValue = 0xFF3F51B5;
 
   bool isGridView = true;
+  int gridColumns = 3;
+  BookshelfSortMode sortMode = BookshelfSortMode.recentRead;
+  Set<String> pinnedBookUrls = {};
   ReaderSettings readerSettings = const ReaderSettings();
   List<String> searchHistory = [];
   List<CustomFontItem> customFonts = [];
   List<ReadingStatItem> readingStats = [];
+  Map<String, int> dailyReadSeconds = {};
 
   List<BookItem> bookshelf = [];
   List<BookGroupItem> groups = [];
@@ -115,9 +127,22 @@ class AppState extends ChangeNotifier {
     useCustomSeedColor = prefs.getBool(_kUseCustomSeedKey) ?? false;
     customSeedColorValue = prefs.getInt(_kCustomSeedColorKey) ?? 0xFF3F51B5;
     isGridView = prefs.getBool(_kGridViewKey) ?? true;
+    gridColumns = (prefs.getInt(_kGridColumnsKey) ?? 3).clamp(2, 4);
+    final sm = prefs.getInt(_kSortModeKey) ?? 0;
+    sortMode = BookshelfSortMode
+        .values[sm.clamp(0, BookshelfSortMode.values.length - 1)];
+    pinnedBookUrls = (prefs.getStringList(_kPinnedBooksKey) ?? []).toSet();
     readerSettings =
         ReaderSettings.fromJsonString(prefs.getString(_kReaderSettingsKey));
     searchHistory = prefs.getStringList(_kSearchHistoryKey) ?? [];
+
+    final rawDaily = prefs.getString(_kDailyReadSecondsKey);
+    if (rawDaily != null && rawDaily.isNotEmpty) {
+      try {
+        final map = jsonDecode(rawDaily) as Map<String, dynamic>;
+        dailyReadSeconds = map.map((k, v) => MapEntry(k, (v as num).toInt()));
+      } catch (_) {}
+    }
 
     final rawFonts = prefs.getString(_kCustomFontsKey);
     if (rawFonts != null && rawFonts.isNotEmpty) {
@@ -300,12 +325,72 @@ class AppState extends ChangeNotifier {
       );
     }
     readingStats.sort((a, b) => b.lastReadAt.compareTo(a.lastReadAt));
+    final today = DateTime.now();
+    final dayKey =
+        '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+    dailyReadSeconds[dayKey] = (dailyReadSeconds[dayKey] ?? 0) + addedSeconds;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       _kReadingStatsKey,
       jsonEncode(readingStats.map((e) => e.toJson()).toList()),
     );
+    await prefs.setString(
+      _kDailyReadSecondsKey,
+      jsonEncode(dailyReadSeconds),
+    );
+  }
+
+  bool isPinned(String bookUrl) => pinnedBookUrls.contains(bookUrl);
+
+  Future<void> togglePinBook(String bookUrl) async {
+    if (pinnedBookUrls.contains(bookUrl)) {
+      pinnedBookUrls.remove(bookUrl);
+    } else {
+      pinnedBookUrls.add(bookUrl);
+    }
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kPinnedBooksKey, pinnedBookUrls.toList());
+  }
+
+  Future<void> setGridView(bool grid) async {
+    isGridView = grid;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kGridViewKey, isGridView);
+  }
+
+  Future<void> setGridColumns(int cols) async {
+    gridColumns = cols.clamp(2, 4);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kGridColumnsKey, gridColumns);
+  }
+
+  Future<void> setSortMode(BookshelfSortMode mode) async {
+    sortMode = mode;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kSortModeKey, mode.index);
+  }
+
+  List<BookItem> sortedBooks(List<BookItem> input) {
+    final list = List<BookItem>.from(input);
+    list.sort((a, b) {
+      final aPin = pinnedBookUrls.contains(a.bookUrl) ? 1 : 0;
+      final bPin = pinnedBookUrls.contains(b.bookUrl) ? 1 : 0;
+      if (aPin != bPin) return bPin - aPin;
+      switch (sortMode) {
+        case BookshelfSortMode.recentRead:
+          return b.durChapterTime.compareTo(a.durChapterTime);
+        case BookshelfSortMode.recentUpdate:
+          return b.latestChapterTime.compareTo(a.latestChapterTime);
+        case BookshelfSortMode.bookName:
+          return a.name.compareTo(b.name);
+      }
+    });
+    return list;
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {

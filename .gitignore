@@ -2,4 +2,5 @@
 build/
 Payload/
 *.ipa
+*.apk
 .DS_Store

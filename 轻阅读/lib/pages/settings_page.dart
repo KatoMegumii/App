@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
+import '../widgets/reading_heatmap_card.dart';
 import 'appearance_settings_page.dart';
 import 'login_page.dart';
 import 'reading_stats_page.dart';
-import 'source_management_page.dart';
+import 'replace_rule_page.dart';
 
 class SettingsPage extends StatelessWidget {
   final AppState appState;
@@ -14,7 +15,6 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final server = appState.server;
-    final enabledCount = appState.sources.where((s) => s.enabled).length;
 
     return Scaffold(
       appBar: AppBar(
@@ -82,6 +82,18 @@ class SettingsPage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
+          // Reading stats & GitHub heatmap directly on first-level "我的" page
+          ReadingHeatmapCard(
+            appState: appState,
+            onViewDetail: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ReadingStatsPage(appState: appState),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 16),
           Card(
             elevation: 0,
             color: cs.surfaceContainerLow,
@@ -91,23 +103,6 @@ class SettingsPage extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             child: Column(
               children: [
-                ListTile(
-                  leading: const Icon(Icons.extension_outlined),
-                  title: const Text('书源管理'),
-                  subtitle: Text(
-                    '已启用 $enabledCount / 共 ${appState.sources.length} 个服务器书源',
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            SourceManagementPage(appState: appState),
-                      ),
-                    );
-                  },
-                ),
-                const Divider(height: 1, indent: 56),
                 ListTile(
                   leading: const Icon(Icons.palette_outlined),
                   title: const Text('外观与主题'),
@@ -124,14 +119,14 @@ class SettingsPage extends StatelessWidget {
                 ),
                 const Divider(height: 1, indent: 56),
                 ListTile(
-                  leading: const Icon(Icons.bar_chart_rounded),
-                  title: const Text('阅读记录'),
-                  subtitle: const Text('查看每本书的累计阅读时长'),
+                  leading: const Icon(Icons.auto_fix_high_rounded),
+                  title: const Text('净化替换规则'),
+                  subtitle: const Text('管理 NAS 去广告与正文替换规则'),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () {
                     Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => ReadingStatsPage(appState: appState),
+                        builder: (_) => ReplaceRulePage(appState: appState),
                       ),
                     );
                   },
@@ -165,7 +160,7 @@ class SettingsPage extends StatelessWidget {
                 const ListTile(
                   leading: Icon(Icons.info_outline_rounded),
                   title: Text('轻阅读 MD3'),
-                  subtitle: Text('v1.1.0 · 适配 autobcb/read 3.4.1 (/api/5)'),
+                  subtitle: Text('v1.2.0 · 适配 autobcb/read 3.4.1 (/api/5)'),
                 ),
                 const Divider(height: 1, indent: 56),
                 ListTile(

@@ -7,8 +7,13 @@ import '../state/app_state.dart';
 
 class SourceManagementPage extends StatefulWidget {
   final AppState appState;
+  final bool embedded;
 
-  const SourceManagementPage({super.key, required this.appState});
+  const SourceManagementPage({
+    super.key,
+    required this.appState,
+    this.embedded = false,
+  });
 
   @override
   State<SourceManagementPage> createState() => _SourceManagementPageState();
@@ -365,6 +370,55 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
     }
   }
 
+  List<Widget> _buildActions(ColorScheme cs, List<BookSourceItem> filtered) {
+    if (_multiSelect) {
+      return [
+        IconButton(
+          tooltip: '全选当前列表',
+          icon: const Icon(Icons.select_all_rounded),
+          onPressed: () {
+            setState(() {
+              if (_selectedUrls.length == filtered.length) {
+                _selectedUrls.clear();
+              } else {
+                _selectedUrls
+                  ..clear()
+                  ..addAll(filtered.map((e) => e.url));
+              }
+            });
+          },
+        ),
+        IconButton(
+          tooltip: '删除选中',
+          icon: Icon(Icons.delete_outline_rounded, color: cs.error),
+          onPressed: _selectedUrls.isEmpty ? null : _deleteSelected,
+        ),
+        IconButton(
+          tooltip: '退出多选',
+          icon: const Icon(Icons.close_rounded),
+          onPressed: () {
+            setState(() {
+              _multiSelect = false;
+              _selectedUrls.clear();
+            });
+          },
+        ),
+      ];
+    }
+    return [
+      IconButton(
+        tooltip: '批量管理',
+        icon: const Icon(Icons.checklist_rounded),
+        onPressed: () => setState(() => _multiSelect = true),
+      ),
+      IconButton(
+        tooltip: '刷新书源',
+        icon: const Icon(Icons.refresh_rounded),
+        onPressed: _reload,
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -382,58 +436,16 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
         }).toList();
 
         return Scaffold(
-          appBar: AppBar(
-            title: Text(
-              _multiSelect
-                  ? '已选 ${_selectedUrls.length} 个'
-                  : '书源管理 (${all.length})',
-            ),
-            actions: [
-              if (_multiSelect) ...[
-                IconButton(
-                  tooltip: '全选当前列表',
-                  icon: const Icon(Icons.select_all_rounded),
-                  onPressed: () {
-                    setState(() {
-                      if (_selectedUrls.length == filtered.length) {
-                        _selectedUrls.clear();
-                      } else {
-                        _selectedUrls
-                          ..clear()
-                          ..addAll(filtered.map((e) => e.url));
-                      }
-                    });
-                  },
+          appBar: widget.embedded
+              ? null
+              : AppBar(
+                  title: Text(
+                    _multiSelect
+                        ? '已选 ${_selectedUrls.length} 个'
+                        : '书源管理 (${all.length})',
+                  ),
+                  actions: _buildActions(cs, filtered),
                 ),
-                IconButton(
-                  tooltip: '删除选中',
-                  icon: Icon(Icons.delete_outline_rounded, color: cs.error),
-                  onPressed: _selectedUrls.isEmpty ? null : _deleteSelected,
-                ),
-                IconButton(
-                  tooltip: '退出多选',
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () {
-                    setState(() {
-                      _multiSelect = false;
-                      _selectedUrls.clear();
-                    });
-                  },
-                ),
-              ] else ...[
-                IconButton(
-                  tooltip: '批量管理',
-                  icon: const Icon(Icons.checklist_rounded),
-                  onPressed: () => setState(() => _multiSelect = true),
-                ),
-                IconButton(
-                  tooltip: '刷新书源',
-                  icon: const Icon(Icons.refresh_rounded),
-                  onPressed: _reload,
-                ),
-              ],
-            ],
-          ),
           floatingActionButton: _multiSelect
               ? null
               : FloatingActionButton.extended(
@@ -443,6 +455,24 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
                 ),
           body: Column(
             children: [
+              if (widget.embedded)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+                  child: Row(
+                    children: [
+                      Text(
+                        _multiSelect
+                            ? '已选 ${_selectedUrls.length} 个'
+                            : '共 ${all.length} 个服务器书源',
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                      ),
+                      const Spacer(),
+                      ..._buildActions(cs, filtered),
+                    ],
+                  ),
+                ),
               if (_busy) const LinearProgressIndicator(),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),

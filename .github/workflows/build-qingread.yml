@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: "Build target (android / ios / both)"
+        description: "Build target (ios / android / both)"
         required: true
-        default: "both"
+        default: "ios"
         type: choice
         options:
-          - both
-          - android
           - ios
+          - android
+          - both
   push:
     branches:
       - main
@@ -23,7 +23,7 @@ on:
 jobs:
   build-android:
     name: Build Android APK
-    if: github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'android'
+    if: github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'android')
     runs-on: ubuntu-latest
 
     steps:
@@ -117,7 +117,7 @@ jobs:
 
   build-ios:
     name: Build iOS Unsigned IPA
-    if: github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'ios')
+    if: github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'ios'
     runs-on: macos-latest
 
     steps:

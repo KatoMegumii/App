@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'pages/bookshelf_page.dart';
-import 'pages/explore_page.dart';
 import 'pages/login_page.dart';
 import 'pages/settings_page.dart';
+import 'pages/source_management_page.dart';
 import 'state/app_state.dart';
 
 void main() {
@@ -81,7 +81,7 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final pages = [
       BookshelfPage(appState: widget.appState),
-      ExplorePage(appState: widget.appState),
+      SourceManagementPage(appState: widget.appState),
       SettingsPage(appState: widget.appState),
     ];
 
@@ -102,9 +102,9 @@ class _HomeShellState extends State<HomeShell> {
             label: '书架',
           ),
           NavigationDestination(
-            icon: Icon(Icons.explore_outlined),
-            selectedIcon: Icon(Icons.explore_rounded),
-            label: '发现',
+            icon: Icon(Icons.extension_outlined),
+            selectedIcon: Icon(Icons.extension_rounded),
+            label: '书源',
           ),
           NavigationDestination(
             icon: Icon(Icons.person_outline_rounded),
