@@ -61,6 +61,35 @@ class SettingsPage extends StatelessWidget {
                               .bodySmall
                               ?.copyWith(color: cs.onSurfaceVariant),
                         ),
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: appState.wsConnected
+                                    ? Colors.green
+                                    : cs.outline,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              appState.wsConnected
+                                  ? '多端实时同步已连接'
+                                  : '实时同步重连中...',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: appState.wsConnected
+                                    ? Colors.green.shade700
+                                    : cs.onSurfaceVariant,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
                       ],
                     ),
                   ),

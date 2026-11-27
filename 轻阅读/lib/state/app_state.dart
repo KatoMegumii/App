@@ -6,6 +6,7 @@ import '../services/book_export_service.dart';
 import '../services/font_manager.dart';
 import '../services/offline_cache_service.dart';
 import '../services/read_api_service.dart';
+import '../services/ws_sync_service.dart';
 
 class SeedColorOption {
   final String name;
@@ -50,8 +51,27 @@ class AppState extends ChangeNotifier {
   final FontManager fontManager = FontManager();
   final OfflineCacheService offlineCache = OfflineCacheService();
   late final BookExportService exporter = BookExportService(offlineCache);
+  late final WsSyncService wsSync = WsSyncService(
+    onConnectionChanged: (connected) {
+      wsConnected = connected;
+      notifyListeners();
+    },
+    onBookshelfChanged: () {
+      _silentRefreshBookshelf();
+    },
+    onSourcesChanged: () {
+      refreshSourcesOnly();
+    },
+    onReadProgressChanged: (_) {
+      _silentRefreshBookshelf();
+    },
+    onForceLogout: () {
+      logout();
+    },
+  );
 
   bool initialized = false;
+  bool wsConnected = false;
   ServerConfig server = const ServerConfig();
 
   ThemeMode themeMode = ThemeMode.system;
@@ -175,7 +195,30 @@ class AppState extends ChangeNotifier {
 
     if (isLoggedIn) {
       await refreshAll();
+      wsSync.connect(
+        baseUrl: server.baseUrl,
+        accessToken: server.accessToken,
+      );
     }
+  }
+
+  Future<void> _silentRefreshBookshelf() async {
+    if (!server.isValid) return;
+    try {
+      final results = await Future.wait([
+        api.getBookshelf(
+          baseUrl: server.baseUrl,
+          accessToken: server.accessToken,
+        ),
+        api.getGroups(
+          baseUrl: server.baseUrl,
+          accessToken: server.accessToken,
+        ),
+      ]);
+      bookshelf = results[0] as List<BookItem>;
+      groups = results[1] as List<BookGroupItem>;
+      notifyListeners();
+    } catch (_) {}
   }
 
   Future<void> _persistServer() async {
@@ -202,9 +245,11 @@ class AppState extends ChangeNotifier {
     await _persistServer();
     notifyListeners();
     await refreshAll();
+    wsSync.connect(baseUrl: server.baseUrl, accessToken: server.accessToken);
   }
 
   Future<void> logout() async {
+    wsSync.disconnect();
     server = server.copyWith(accessToken: '');
     bookshelf = [];
     groups = [];

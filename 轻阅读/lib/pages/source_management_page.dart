@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
+import 'source_warehouse_page.dart';
 
 class SourceManagementPage extends StatefulWidget {
   final AppState appState;
@@ -406,6 +407,17 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
       ];
     }
     return [
+      TextButton.icon(
+        onPressed: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => SourceWarehousePage(appState: widget.appState),
+            ),
+          );
+        },
+        icon: const Icon(Icons.storefront_outlined, size: 18),
+        label: const Text('源仓库'),
+      ),
       IconButton(
         tooltip: '批量管理',
         icon: const Icon(Icons.checklist_rounded),
