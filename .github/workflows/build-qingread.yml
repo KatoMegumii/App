@@ -37,7 +37,7 @@ jobs:
           mkdir -p /tmp/qingread_build
           cp -R "轻阅读/." /tmp/qingread_build/
           cd /tmp/qingread_build
-          flutter create --platforms=android --org com.katomegumii --project-name qingread .
+          flutter create --platforms=android,ios --org com.katomegumii --project-name qingread .
           rm -rf test
           python3 - <<'PY'
           import re, pathlib
@@ -95,7 +95,7 @@ jobs:
           mkdir -p /tmp/qingread_build
           cp -R "轻阅读/." /tmp/qingread_build/
           cd /tmp/qingread_build
-          flutter create --platforms=ios --org com.katomegumii --project-name qingread .
+          flutter create --platforms=android,ios --org com.katomegumii --project-name qingread .
           rm -rf test
           python3 - <<'PY'
           import plistlib, pathlib
