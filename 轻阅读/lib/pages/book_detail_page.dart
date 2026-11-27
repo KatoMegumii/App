@@ -35,8 +35,8 @@ class _BookDetailPageState extends State<BookDetailPage> {
   }
 
   Future<void> _loadDetails() async {
-    final p = widget.appState.activeProfile;
-    if (p == null) return;
+    final p = widget.appState.server;
+    if (!p.isValid) return;
 
     setState(() {
       _loadingInfo = true;

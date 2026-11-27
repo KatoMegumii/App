@@ -22,7 +22,9 @@ class _BookshelfPageState extends State<BookshelfPage> {
     final all = widget.appState.bookshelf;
     if (_selectedGroup == '全部') return all;
     if (_selectedGroup == '未读') {
-      return all.where((b) => b.unreadCount > 0 || b.durChapterIndex == 0).toList();
+      return all
+          .where((b) => b.unreadCount > 0 || b.durChapterIndex == 0)
+          .toList();
     }
     return all.where((b) => b.bookgroup == _selectedGroup).toList();
   }
@@ -40,6 +42,164 @@ class _BookshelfPageState extends State<BookshelfPage> {
       MaterialPageRoute(
         builder: (_) => BookDetailPage(appState: widget.appState, book: book),
       ),
+    );
+  }
+
+  void _showGroupManager() {
+    final ctrl = TextEditingController();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        return AnimatedBuilder(
+          animation: widget.appState,
+          builder: (_, __) {
+            final groups = widget.appState.groups;
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  4,
+                  20,
+                  MediaQuery.of(ctx).viewInsets.bottom + 16,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '书架分组管理',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: ctrl,
+                            decoration: const InputDecoration(
+                              hintText: '输入新分组名称',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () async {
+                            final name = ctrl.text.trim();
+                            if (name.isEmpty) return;
+                            try {
+                              await widget.appState.api.addGroup(
+                                baseUrl: widget.appState.server.baseUrl,
+                                accessToken: widget.appState.server.accessToken,
+                                name: name,
+                              );
+                              ctrl.clear();
+                              await widget.appState.refreshAll();
+                            } catch (e) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('新建分组失败: $e')),
+                                );
+                              }
+                            }
+                          },
+                          child: const Text('新建'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (groups.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Text('暂无自定义分组'),
+                      )
+                    else
+                      ...groups.map((g) {
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.folder_outlined),
+                          title: Text(g.name),
+                          trailing: IconButton(
+                            icon: Icon(
+                              Icons.delete_outline_rounded,
+                              color: Theme.of(ctx).colorScheme.error,
+                            ),
+                            onPressed: () async {
+                              try {
+                                await widget.appState.api.deleteGroup(
+                                  baseUrl: widget.appState.server.baseUrl,
+                                  accessToken:
+                                      widget.appState.server.accessToken,
+                                  name: g.name,
+                                );
+                                await widget.appState.refreshAll();
+                              } catch (e) {
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('删除分组失败: $e')),
+                                  );
+                                }
+                              }
+                            },
+                          ),
+                        );
+                      }),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _showMoveGroupDialog(BookItem book) {
+    final groups = ['全部', ...widget.appState.groups.map((g) => g.name)];
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return SimpleDialog(
+          title: Text('设置《${book.name}》分组'),
+          children: groups.map((g) {
+            final selected =
+                (g == '全部' && book.bookgroup.isEmpty) || book.bookgroup == g;
+            return SimpleDialogOption(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                try {
+                  await widget.appState.api.setBookGroup(
+                    baseUrl: widget.appState.server.baseUrl,
+                    accessToken: widget.appState.server.accessToken,
+                    bookUrl: book.bookUrl,
+                    groupName: g,
+                  );
+                  await widget.appState.refreshAll();
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('移动分组失败: $e')),
+                    );
+                  }
+                }
+              },
+              child: Row(
+                children: [
+                  Expanded(child: Text(g == '全部' ? '移出分组（默认）' : g)),
+                  if (selected) const Icon(Icons.check_rounded, size: 18),
+                ],
+              ),
+            );
+          }).toList(),
+        );
+      },
     );
   }
 
@@ -91,16 +251,24 @@ class _BookshelfPageState extends State<BookshelfPage> {
                 },
               ),
               ListTile(
+                leading: const Icon(Icons.drive_file_move_outlined),
+                title: const Text('修改书籍分组'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showMoveGroupDialog(book);
+                },
+              ),
+              ListTile(
                 leading: const Icon(Icons.refresh_rounded),
                 title: const Text('刷新书籍目录'),
                 onTap: () async {
                   Navigator.pop(ctx);
-                  final p = widget.appState.activeProfile;
-                  if (p == null) return;
+                  final s = widget.appState.server;
+                  if (!s.isValid) return;
                   try {
                     await widget.appState.api.refreshBook(
-                      baseUrl: p.baseUrl,
-                      accessToken: p.accessToken,
+                      baseUrl: s.baseUrl,
+                      accessToken: s.accessToken,
                       bookUrl: book.bookUrl,
                     );
                     await widget.appState.refreshAll();
@@ -172,13 +340,12 @@ class _BookshelfPageState extends State<BookshelfPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text('书架', style: TextStyle(fontWeight: FontWeight.bold)),
-            if (state.activeProfile != null)
-              Text(
-                '${state.activeProfile!.label} · ${state.bookshelf.length} 本',
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: cs.onSurfaceVariant,
-                    ),
-              ),
+            Text(
+              '共 ${state.bookshelf.length} 本',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+            ),
           ],
         ),
         actions: [
@@ -203,9 +370,9 @@ class _BookshelfPageState extends State<BookshelfPage> {
             onPressed: state.toggleGridView,
           ),
           IconButton(
-            tooltip: '同步书架',
-            icon: const Icon(Icons.sync_rounded),
-            onPressed: state.refreshAll,
+            tooltip: '分组管理',
+            icon: const Icon(Icons.create_new_folder_outlined),
+            onPressed: _showGroupManager,
           ),
         ],
       ),
@@ -519,7 +686,9 @@ class _ListBookCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      book.author.isEmpty ? book.originName : '${book.author} · ${book.originName}',
+                      book.author.isEmpty
+                          ? book.originName
+                          : '${book.author} · ${book.originName}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(

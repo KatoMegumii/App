@@ -1,16 +1,13 @@
 import 'package:flutter/material.dart';
-import '../models/models.dart';
 import '../state/app_state.dart';
 
 class LoginPage extends StatefulWidget {
   final AppState appState;
-  final ServerProfile? editingProfile;
   final bool allowClose;
 
   const LoginPage({
     super.key,
     required this.appState,
-    this.editingProfile,
     this.allowClose = false,
   });
 
@@ -20,7 +17,6 @@ class LoginPage extends StatefulWidget {
 
 class _LoginPageState extends State<LoginPage> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _labelCtrl;
   late final TextEditingController _urlCtrl;
   late final TextEditingController _userCtrl;
   final TextEditingController _passCtrl = TextEditingController();
@@ -32,20 +28,12 @@ class _LoginPageState extends State<LoginPage> {
   @override
   void initState() {
     super.initState();
-    _labelCtrl = TextEditingController(
-      text: widget.editingProfile?.label ?? '家里 NAS',
-    );
-    _urlCtrl = TextEditingController(
-      text: widget.editingProfile?.baseUrl ?? '',
-    );
-    _userCtrl = TextEditingController(
-      text: widget.editingProfile?.username ?? '',
-    );
+    _urlCtrl = TextEditingController(text: widget.appState.server.baseUrl);
+    _userCtrl = TextEditingController(text: widget.appState.server.username);
   }
 
   @override
   void dispose() {
-    _labelCtrl.dispose();
     _urlCtrl.dispose();
     _userCtrl.dispose();
     _passCtrl.dispose();
@@ -59,12 +47,10 @@ class _LoginPageState extends State<LoginPage> {
       _errorText = null;
     });
     try {
-      await widget.appState.loginAndSaveProfile(
-        label: _labelCtrl.text,
+      await widget.appState.login(
         baseUrl: _urlCtrl.text,
         username: _userCtrl.text,
         password: _passCtrl.text,
-        existingId: widget.editingProfile?.id,
       );
       if (!mounted) return;
       if (widget.allowClose) {
@@ -87,15 +73,10 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final savedProfiles = widget.appState.profiles;
 
     return Scaffold(
       appBar: widget.allowClose
-          ? AppBar(
-              title: Text(
-                widget.editingProfile == null ? '添加 NAS 服务器' : '重新登录服务器',
-              ),
-            )
+          ? AppBar(title: const Text('服务器配置'))
           : null,
       body: SafeArea(
         child: Center(
@@ -133,7 +114,7 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '连接到你 NAS 上的轻阅读 3.4.1 Docker 后端',
+                      '连接你的 NAS 轻阅读 3.4.1 后端服务',
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             color: cs.onSurfaceVariant,
                           ),
@@ -155,26 +136,17 @@ class _LoginPageState extends State<LoginPage> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             TextFormField(
-                              controller: _labelCtrl,
-                              decoration: const InputDecoration(
-                                labelText: '线路名称（如：家里内网 / 外网域名）',
-                                prefixIcon: Icon(Icons.label_outline_rounded),
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            TextFormField(
                               controller: _urlCtrl,
                               keyboardType: TextInputType.url,
                               decoration: const InputDecoration(
-                                labelText: 'NAS 服务器地址',
+                                labelText: '服务器地址',
                                 hintText: 'http://192.168.1.100:8080',
                                 prefixIcon: Icon(Icons.dns_outlined),
                                 border: OutlineInputBorder(),
                               ),
                               validator: (v) {
                                 if (v == null || v.trim().isEmpty) {
-                                  return '请输入 NAS 轻阅读后端地址';
+                                  return '请输入轻阅读后端地址';
                                 }
                                 return null;
                               },
@@ -265,35 +237,6 @@ class _LoginPageState extends State<LoginPage> {
                       ),
                     ),
                   ),
-                  if (savedProfiles.isNotEmpty && !widget.allowClose) ...[
-                    const SizedBox(height: 24),
-                    Text(
-                      '已保存的线路',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            color: cs.onSurfaceVariant,
-                          ),
-                    ),
-                    const SizedBox(height: 8),
-                    for (final p in savedProfiles)
-                      Card(
-                        elevation: 0,
-                        color: cs.surfaceContainerLow,
-                        margin: const EdgeInsets.only(bottom: 8),
-                        child: ListTile(
-                          leading: const Icon(Icons.cloud_done_outlined),
-                          title: Text(p.label),
-                          subtitle: Text('${p.username} · ${p.baseUrl}'),
-                          trailing: FilledButton.tonal(
-                            onPressed: () {
-                              _labelCtrl.text = p.label;
-                              _urlCtrl.text = p.baseUrl;
-                              _userCtrl.text = p.username;
-                            },
-                            child: const Text('填入'),
-                          ),
-                        ),
-                      ),
-                  ],
                 ],
               ),
             ),

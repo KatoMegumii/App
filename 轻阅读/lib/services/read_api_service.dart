@@ -54,7 +54,7 @@ class ReadApiService {
     return uri.replace(queryParameters: query);
   }
 
-  dynamic _parseJsonResponse(http.Response response) {
+  Map<String, dynamic> _parseEnvelope(http.Response response) {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw ApiException('服务器返回错误 (HTTP ${response.statusCode})');
     }
@@ -64,7 +64,7 @@ class ReadApiService {
     }
     final dynamic decoded = jsonDecode(text);
     if (decoded is! Map<String, dynamic>) {
-      return decoded;
+      return {'isSuccess': true, 'errorMsg': '', 'data': decoded};
     }
     final isSuccess = decoded['isSuccess'] == true;
     if (!isSuccess) {
@@ -74,7 +74,11 @@ class ReadApiService {
           msg.toLowerCase().contains('login');
       throw ApiException(msg, needLogin: needLogin);
     }
-    return decoded['data'];
+    return decoded;
+  }
+
+  dynamic _parseJsonResponse(http.Response response) {
+    return _parseEnvelope(response)['data'];
   }
 
   Future<dynamic> _get(
@@ -88,11 +92,11 @@ class ReadApiService {
     return _parseJsonResponse(response);
   }
 
-  Future<dynamic> _postJson(
+  Future<Map<String, dynamic>> _postRawBody(
     String baseUrl,
     String path,
     Map<String, String> query,
-    Object body, {
+    String rawBody, {
     Duration timeout = _defaultTimeout,
   }) async {
     final uri = _buildUri(baseUrl, path, query);
@@ -100,10 +104,27 @@ class ReadApiService {
         .post(
           uri,
           headers: {'Content-Type': 'application/json; charset=utf-8'},
-          body: jsonEncode(body),
+          body: rawBody,
         )
         .timeout(timeout);
-    return _parseJsonResponse(response);
+    return _parseEnvelope(response);
+  }
+
+  Future<dynamic> _postJson(
+    String baseUrl,
+    String path,
+    Map<String, String> query,
+    Object body, {
+    Duration timeout = _defaultTimeout,
+  }) async {
+    final env = await _postRawBody(
+      baseUrl,
+      path,
+      query,
+      jsonEncode(body),
+      timeout: timeout,
+    );
+    return env['data'];
   }
 
   Future<String> login({
@@ -128,21 +149,6 @@ class ReadApiService {
       return data['accessToken'].toString();
     }
     throw ApiException('登录成功但未获取到 accessToken');
-  }
-
-  Future<Map<String, dynamic>> getUserInfo({
-    required String baseUrl,
-    required String accessToken,
-  }) async {
-    final data = await _get(baseUrl, '/getUserInfo', {
-      'accessToken': accessToken,
-    });
-    if (data is Map<String, dynamic>) {
-      final info = data['userInfo'];
-      if (info is Map<String, dynamic>) return info;
-      return data;
-    }
-    return {};
   }
 
   Future<List<BookItem>> getBookshelf({
@@ -183,13 +189,51 @@ class ReadApiService {
     return [];
   }
 
+  Future<void> addGroup({
+    required String baseUrl,
+    required String accessToken,
+    required String name,
+  }) async {
+    await _get(baseUrl, '/addgroup', {
+      'accessToken': accessToken,
+      'name': name,
+    });
+  }
+
+  Future<void> deleteGroup({
+    required String baseUrl,
+    required String accessToken,
+    required String name,
+  }) async {
+    await _get(baseUrl, '/delgroup', {
+      'accessToken': accessToken,
+      'name': name,
+    });
+  }
+
+  Future<void> setBookGroup({
+    required String baseUrl,
+    required String accessToken,
+    required String bookUrl,
+    required String groupName,
+  }) async {
+    await _get(baseUrl, '/setgroup', {
+      'accessToken': accessToken,
+      'url': bookUrl,
+      'name': groupName,
+    });
+  }
+
   Future<List<BookSourceItem>> getBookSources({
     required String baseUrl,
     required String accessToken,
+    bool includeDisabled = false,
   }) async {
-    final data = await _get(baseUrl, '/getBookSources', {
-      'accessToken': accessToken,
-    });
+    final query = <String, String>{'accessToken': accessToken};
+    if (includeDisabled) {
+      query['isall'] = '1';
+    }
+    final data = await _get(baseUrl, '/getBookSources', query);
     if (data is List) {
       return data
           .whereType<Map<String, dynamic>>()
@@ -198,6 +242,83 @@ class ReadApiService {
           .toList();
     }
     return [];
+  }
+
+  Future<String> saveBookSourcesJson({
+    required String baseUrl,
+    required String accessToken,
+    required String rawJson,
+  }) async {
+    final trimmed = rawJson.trim();
+    if (trimmed.isEmpty) {
+      throw ApiException('书源内容不能为空');
+    }
+    final isArray = trimmed.startsWith('[');
+    final env = await _postRawBody(
+      baseUrl,
+      isArray ? '/saveBookSources' : '/saveBookSource',
+      {'accessToken': accessToken},
+      trimmed,
+      timeout: const Duration(seconds: 40),
+    );
+    return (env['errorMsg'] ?? '导入成功').toString();
+  }
+
+  Future<String> fetchRawTextFromUrl(String url) async {
+    final uri = Uri.parse(url.trim());
+    final res = await _client.get(uri).timeout(const Duration(seconds: 30));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw ApiException('拉取远程书源失败 (HTTP ${res.statusCode})');
+    }
+    return utf8.decode(res.bodyBytes);
+  }
+
+  Future<void> toggleBookSource({
+    required String baseUrl,
+    required String accessToken,
+    required String sourceUrl,
+    required bool enabled,
+  }) async {
+    await _get(baseUrl, '/stopbookSource', {
+      'accessToken': accessToken,
+      'id': sourceUrl,
+      'st': enabled ? '1' : '0',
+    });
+  }
+
+  Future<void> deleteBookSource({
+    required String baseUrl,
+    required String accessToken,
+    required String sourceUrl,
+  }) async {
+    await _get(baseUrl, '/delbookSource', {
+      'accessToken': accessToken,
+      'id': sourceUrl,
+    });
+  }
+
+  Future<void> deleteBookSources({
+    required String baseUrl,
+    required String accessToken,
+    required List<String> sourceUrls,
+  }) async {
+    await _postJson(
+      baseUrl,
+      '/delbookSources',
+      {'accessToken': accessToken},
+      sourceUrls,
+    );
+  }
+
+  Future<void> topBookSource({
+    required String baseUrl,
+    required String accessToken,
+    required String sourceUrl,
+  }) async {
+    await _get(baseUrl, '/topSource', {
+      'accessToken': accessToken,
+      'id': sourceUrl,
+    });
   }
 
   Future<List<BookItem>> searchBook({
@@ -432,5 +553,51 @@ class ReadApiService {
       return BookItem.fromJson(data);
     }
     return null;
+  }
+
+  Future<List<BookmarkItem>> getBookmarks({
+    required String baseUrl,
+    required String accessToken,
+    required String bookUrl,
+  }) async {
+    final data = await _get(baseUrl, '/getbookmark', {
+      'accessToken': accessToken,
+      'url': bookUrl,
+    });
+    if (data is List) {
+      return data
+          .whereType<Map<String, dynamic>>()
+          .map(BookmarkItem.fromJson)
+          .toList();
+    }
+    return [];
+  }
+
+  Future<void> addBookmark({
+    required String baseUrl,
+    required String accessToken,
+    required String bookUrl,
+    required String chapterName,
+    required int chapterIndex,
+    required double chapterPos,
+  }) async {
+    await _get(baseUrl, '/addbookmark', {
+      'accessToken': accessToken,
+      'url': bookUrl,
+      'name': chapterName,
+      'index': chapterIndex.toString(),
+      'pos': chapterPos.clamp(0.0, 1.0).toStringAsFixed(4),
+    });
+  }
+
+  Future<void> deleteBookmark({
+    required String baseUrl,
+    required String accessToken,
+    required String bookmarkId,
+  }) async {
+    await _get(baseUrl, '/delbookmark', {
+      'accessToken': accessToken,
+      'id': bookmarkId,
+    });
   }
 }

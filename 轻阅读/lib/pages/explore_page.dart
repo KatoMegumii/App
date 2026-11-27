@@ -23,8 +23,8 @@ class _ExplorePageState extends State<ExplorePage> {
     if (_kindsCache.containsKey(source.url) || _loadingUrls.contains(source.url)) {
       return;
     }
-    final p = widget.appState.activeProfile;
-    if (p == null) return;
+    final p = widget.appState.server;
+    if (!p.isValid) return;
     setState(() => _loadingUrls.add(source.url));
     try {
       final kinds = await widget.appState.api.getExploreKinds(
@@ -220,8 +220,8 @@ class _ExploreBooksPageState extends State<ExploreBooksPage> {
   }
 
   Future<void> _loadNext({bool reset = false}) async {
-    final p = widget.appState.activeProfile;
-    if (p == null) return;
+    final p = widget.appState.server;
+    if (!p.isValid) return;
     if (reset) {
       _page = 1;
       _books.clear();

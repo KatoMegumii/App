@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
+import 'appearance_settings_page.dart';
 import 'login_page.dart';
+import 'reading_stats_page.dart';
+import 'source_management_page.dart';
 
 class SettingsPage extends StatelessWidget {
   final AppState appState;
@@ -10,7 +13,8 @@ class SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final active = appState.activeProfile;
+    final server = appState.server;
+    final enabledCount = appState.sources.where((s) => s.enabled).length;
 
     return Scaffold(
       appBar: AppBar(
@@ -27,218 +31,150 @@ class SettingsPage extends StatelessWidget {
             ),
             child: Padding(
               padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(
                 children: [
-                  Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 24,
-                        backgroundColor: cs.primary,
-                        foregroundColor: cs.onPrimary,
-                        child: const Icon(Icons.dns_rounded),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              active?.label ?? '未连接服务器',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              active == null
-                                  ? '请先登录 NAS 后端'
-                                  : '${active.username} · ${active.baseUrl}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodySmall
-                                  ?.copyWith(color: cs.onSurfaceVariant),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                  CircleAvatar(
+                    radius: 26,
+                    backgroundColor: cs.primary,
+                    foregroundColor: cs.onPrimary,
+                    child: const Icon(Icons.auto_stories_rounded),
                   ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton.tonalIcon(
-                        onPressed: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => LoginPage(
-                                appState: appState,
-                                allowClose: true,
-                              ),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('添加内/外网线路'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: appState.refreshAll,
-                        icon: const Icon(Icons.sync_rounded, size: 18),
-                        label: Text('已启用 ${appState.sources.length} 书源'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (appState.profiles.length > 1) ...[
-            const SizedBox(height: 18),
-            Text(
-              '快捷切换 NAS 线路',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleSmall
-                  ?.copyWith(color: cs.onSurfaceVariant),
-            ),
-            const SizedBox(height: 8),
-            Card(
-              elevation: 0,
-              color: cs.surfaceContainerLow,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Column(
-                children: appState.profiles.map((p) {
-                  final isCurrent = p.id == active?.id;
-                  return ListTile(
-                    leading: Icon(
-                      isCurrent
-                          ? Icons.radio_button_checked_rounded
-                          : Icons.radio_button_off_rounded,
-                      color: isCurrent ? cs.primary : cs.outline,
-                    ),
-                    title: Text(p.label),
-                    subtitle: Text(
-                      p.baseUrl,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline_rounded),
-                      onPressed: () => appState.removeProfile(p.id),
-                    ),
-                    onTap: () => appState.switchProfile(p.id),
-                  );
-                }).toList(),
-              ),
-            ),
-          ],
-          const SizedBox(height: 20),
-          Text(
-            'Material Design 3 外观',
-            style: Theme.of(context)
-                .textTheme
-                .titleSmall
-                ?.copyWith(color: cs.onSurfaceVariant),
-          ),
-          const SizedBox(height: 8),
-          Card(
-            elevation: 0,
-            color: cs.surfaceContainerLow,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    '深浅色模式',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: SegmentedButton<ThemeMode>(
-                      segments: const [
-                        ButtonSegment(
-                          value: ThemeMode.system,
-                          label: Text('跟随系统'),
-                          icon: Icon(Icons.brightness_auto_rounded),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          server.username.isEmpty ? '未登录' : server.username,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.bold),
                         ),
-                        ButtonSegment(
-                          value: ThemeMode.light,
-                          label: Text('浅色'),
-                          icon: Icon(Icons.light_mode_rounded),
-                        ),
-                        ButtonSegment(
-                          value: ThemeMode.dark,
-                          label: Text('深色'),
-                          icon: Icon(Icons.dark_mode_rounded),
+                        const SizedBox(height: 2),
+                        Text(
+                          server.baseUrl.isEmpty ? '未配置 NAS 地址' : server.baseUrl,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(color: cs.onSurfaceVariant),
                         ),
                       ],
-                      selected: {appState.themeMode},
-                      onSelectionChanged: (set) {
-                        appState.setThemeMode(set.first);
-                      },
                     ),
                   ),
-                  const SizedBox(height: 18),
-                  const Text(
-                    'MD3 主题强调色',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: List.generate(kSeedColors.length, (index) {
-                      final opt = kSeedColors[index];
-                      final selected = appState.seedColorIndex == index;
-                      return ChoiceChip(
-                        avatar: CircleAvatar(
-                          backgroundColor: opt.color,
-                          radius: 8,
+                  FilledButton.tonal(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => LoginPage(
+                            appState: appState,
+                            allowClose: true,
+                          ),
                         ),
-                        label: Text(opt.name),
-                        selected: selected,
-                        onSelected: (_) => appState.setSeedColorIndex(index),
                       );
-                    }),
+                    },
+                    child: const Text('修改'),
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
           Card(
             elevation: 0,
             color: cs.surfaceContainerLow,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(20),
             ),
+            clipBehavior: Clip.antiAlias,
             child: Column(
               children: [
-                const ListTile(
-                  leading: Icon(Icons.auto_stories_rounded),
-                  title: Text('轻阅读 MD3'),
-                  subtitle: Text('适配 autobcb/read 3.4.1 (/api/5) 后端协议'),
+                ListTile(
+                  leading: const Icon(Icons.extension_outlined),
+                  title: const Text('书源管理'),
+                  subtitle: Text(
+                    '已启用 $enabledCount / 共 ${appState.sources.length} 个服务器书源',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            SourceManagementPage(appState: appState),
+                      ),
+                    );
+                  },
                 ),
-                const Divider(height: 1),
+                const Divider(height: 1, indent: 56),
+                ListTile(
+                  leading: const Icon(Icons.palette_outlined),
+                  title: const Text('外观与主题'),
+                  subtitle: const Text('MD3 主题色、自定义配色、深浅色模式'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            AppearanceSettingsPage(appState: appState),
+                      ),
+                    );
+                  },
+                ),
+                const Divider(height: 1, indent: 56),
+                ListTile(
+                  leading: const Icon(Icons.bar_chart_rounded),
+                  title: const Text('阅读记录'),
+                  subtitle: const Text('查看每本书的累计阅读时长'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ReadingStatsPage(appState: appState),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            elevation: 0,
+            color: cs.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.sync_rounded),
+                  title: const Text('立即同步书架与书源'),
+                  onTap: () async {
+                    await appState.refreshAll();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('同步完成')),
+                      );
+                    }
+                  },
+                ),
+                const Divider(height: 1, indent: 56),
+                const ListTile(
+                  leading: Icon(Icons.info_outline_rounded),
+                  title: Text('轻阅读 MD3'),
+                  subtitle: Text('v1.1.0 · 适配 autobcb/read 3.4.1 (/api/5)'),
+                ),
+                const Divider(height: 1, indent: 56),
                 ListTile(
                   leading: Icon(Icons.logout_rounded, color: cs.error),
                   title: Text(
-                    '退出当前账号',
+                    '退出登录',
                     style: TextStyle(color: cs.error),
                   ),
-                  onTap: appState.logoutCurrent,
+                  onTap: appState.logout,
                 ),
               ],
             ),

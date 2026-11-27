@@ -1,30 +1,25 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 
-class ServerProfile {
-  final String id;
-  final String label;
+class ServerConfig {
   final String baseUrl;
   final String username;
   final String accessToken;
 
-  const ServerProfile({
-    required this.id,
-    required this.label,
-    required this.baseUrl,
-    required this.username,
-    required this.accessToken,
+  const ServerConfig({
+    this.baseUrl = '',
+    this.username = '',
+    this.accessToken = '',
   });
 
-  ServerProfile copyWith({
-    String? label,
+  bool get isValid => baseUrl.isNotEmpty && accessToken.isNotEmpty;
+
+  ServerConfig copyWith({
     String? baseUrl,
     String? username,
     String? accessToken,
   }) {
-    return ServerProfile(
-      id: id,
-      label: label ?? this.label,
+    return ServerConfig(
       baseUrl: baseUrl ?? this.baseUrl,
       username: username ?? this.username,
       accessToken: accessToken ?? this.accessToken,
@@ -32,17 +27,13 @@ class ServerProfile {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'label': label,
         'baseUrl': baseUrl,
         'username': username,
         'accessToken': accessToken,
       };
 
-  factory ServerProfile.fromJson(Map<String, dynamic> json) {
-    return ServerProfile(
-      id: (json['id'] ?? '').toString(),
-      label: (json['label'] ?? '我的 NAS').toString(),
+  factory ServerConfig.fromJson(Map<String, dynamic> json) {
+    return ServerConfig(
       baseUrl: (json['baseUrl'] ?? '').toString(),
       username: (json['username'] ?? '').toString(),
       accessToken: (json['accessToken'] ?? '').toString(),
@@ -233,6 +224,22 @@ class BookSourceItem {
     this.enabledExplore = false,
   });
 
+  BookSourceItem copyWith({
+    String? name,
+    String? url,
+    String? group,
+    bool? enabled,
+    bool? enabledExplore,
+  }) {
+    return BookSourceItem(
+      name: name ?? this.name,
+      url: url ?? this.url,
+      group: group ?? this.group,
+      enabled: enabled ?? this.enabled,
+      enabledExplore: enabledExplore ?? this.enabledExplore,
+    );
+  }
+
   factory BookSourceItem.fromJson(Map<String, dynamic> json) {
     return BookSourceItem(
       name: (json['bookSourceName'] ?? '').toString(),
@@ -281,6 +288,99 @@ class ChapterItem {
   }
 }
 
+class BookmarkItem {
+  final String id;
+  final String chapterName;
+  final int chapterIndex;
+  final double chapterPos;
+
+  const BookmarkItem({
+    required this.id,
+    required this.chapterName,
+    required this.chapterIndex,
+    required this.chapterPos,
+  });
+
+  factory BookmarkItem.fromJson(Map<String, dynamic> json) {
+    return BookmarkItem(
+      id: (json['id'] ?? '').toString(),
+      chapterName: (json['cname'] ?? json['chapterName'] ?? '书签').toString(),
+      chapterIndex: BookItem._toInt(json['cindex']),
+      chapterPos: BookItem._toDouble(json['cpos']),
+    );
+  }
+}
+
+class CustomFontItem {
+  final String id;
+  final String displayName;
+  final String familyName;
+  final String filePath;
+
+  const CustomFontItem({
+    required this.id,
+    required this.displayName,
+    required this.familyName,
+    required this.filePath,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'displayName': displayName,
+        'familyName': familyName,
+        'filePath': filePath,
+      };
+
+  factory CustomFontItem.fromJson(Map<String, dynamic> json) {
+    return CustomFontItem(
+      id: (json['id'] ?? '').toString(),
+      displayName: (json['displayName'] ?? '').toString(),
+      familyName: (json['familyName'] ?? '').toString(),
+      filePath: (json['filePath'] ?? '').toString(),
+    );
+  }
+}
+
+class ReadingStatItem {
+  final String bookUrl;
+  final String bookName;
+  final String author;
+  final int readSeconds;
+  final int lastReadAt;
+
+  const ReadingStatItem({
+    required this.bookUrl,
+    required this.bookName,
+    this.author = '',
+    required this.readSeconds,
+    required this.lastReadAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'bookUrl': bookUrl,
+        'bookName': bookName,
+        'author': author,
+        'readSeconds': readSeconds,
+        'lastReadAt': lastReadAt,
+      };
+
+  factory ReadingStatItem.fromJson(Map<String, dynamic> json) {
+    return ReadingStatItem(
+      bookUrl: (json['bookUrl'] ?? '').toString(),
+      bookName: (json['bookName'] ?? '').toString(),
+      author: (json['author'] ?? '').toString(),
+      readSeconds: BookItem._toInt(json['readSeconds']),
+      lastReadAt: BookItem._toInt(json['lastReadAt']),
+    );
+  }
+}
+
+enum PageTurnMode {
+  slide,
+  none,
+  scroll,
+}
+
 class ReaderThemePreset {
   final String name;
   final Color background;
@@ -317,79 +417,219 @@ const List<ReaderThemePreset> kReaderThemes = [
     secondaryText: Color(0xFF566E56),
   ),
   ReaderThemePreset(
+    name: '松雾青',
+    background: Color(0xFFDCEAE7),
+    text: Color(0xFF1C2D2A),
+    secondaryText: Color(0xFF54706B),
+  ),
+  ReaderThemePreset(
     name: '静谧灰',
     background: Color(0xFFE7E8EC),
     text: Color(0xFF23252A),
     secondaryText: Color(0xFF646873),
   ),
   ReaderThemePreset(
-    name: '深邃夜',
-    background: Color(0xFF121316),
-    text: Color(0xFFC8CCD4),
-    secondaryText: Color(0xFF7A808C),
+    name: '暖杏黄',
+    background: Color(0xFFF6E7CE),
+    text: Color(0xFF3A2918),
+    secondaryText: Color(0xFF836A4E),
+  ),
+  ReaderThemePreset(
+    name: '樱花粉',
+    background: Color(0xFFF8EBF0),
+    text: Color(0xFF332028),
+    secondaryText: Color(0xFF7E616D),
+  ),
+  ReaderThemePreset(
+    name: '墨蓝夜',
+    background: Color(0xFF161B22),
+    text: Color(0xFFC9D1D9),
+    secondaryText: Color(0xFF7D8590),
+    isDark: true,
+  ),
+  ReaderThemePreset(
+    name: '深邃黑',
+    background: Color(0xFF0E0F11),
+    text: Color(0xFFBFC4CC),
+    secondaryText: Color(0xFF6F7682),
     isDark: true,
   ),
 ];
 
 class ReaderSettings {
   final double fontSize;
+  final int fontWeightIndex; // 0: w300, 1: w400, 2: w500, 3: w600
   final double lineHeight;
+  final double letterSpacing;
   final double paragraphSpacing;
+  final int paragraphIndent; // 0, 2, 4
   final double horizontalPadding;
+  final double verticalPadding;
+  final bool justifyText;
+  final PageTurnMode pageTurnMode;
+  final bool tapToTurn;
+  final bool leftHandMode;
+  final bool showHeader;
+  final bool showFooter;
+  final bool showTime;
+  final String fontFamily; // '' = system, 'serif', 'sans-serif', 'monospace', or custom family
   final int themeIndex;
-  final bool isScrollMode;
+  final bool useCustomColors;
+  final int customBgColor;
+  final int customTextColor;
 
   const ReaderSettings({
     this.fontSize = 19.0,
+    this.fontWeightIndex = 1,
     this.lineHeight = 1.75,
+    this.letterSpacing = 0.2,
     this.paragraphSpacing = 12.0,
+    this.paragraphIndent = 2,
     this.horizontalPadding = 20.0,
+    this.verticalPadding = 16.0,
+    this.justifyText = true,
+    this.pageTurnMode = PageTurnMode.slide,
+    this.tapToTurn = true,
+    this.leftHandMode = false,
+    this.showHeader = true,
+    this.showFooter = true,
+    this.showTime = true,
+    this.fontFamily = '',
     this.themeIndex = 0,
-    this.isScrollMode = false,
+    this.useCustomColors = false,
+    this.customBgColor = 0xFFF5EFE0,
+    this.customTextColor = 0xFF2D261E,
   });
 
-  ReaderThemePreset get preset =>
-      kReaderThemes[themeIndex.clamp(0, kReaderThemes.length - 1)];
+  bool get isScrollMode => pageTurnMode == PageTurnMode.scroll;
+
+  FontWeight get fontWeight {
+    switch (fontWeightIndex) {
+      case 0:
+        return FontWeight.w300;
+      case 2:
+        return FontWeight.w500;
+      case 3:
+        return FontWeight.w600;
+      default:
+        return FontWeight.w400;
+    }
+  }
+
+  ReaderThemePreset get preset {
+    if (useCustomColors) {
+      final bg = Color(customBgColor);
+      final txt = Color(customTextColor);
+      final dark = bg.computeLuminance() < 0.35;
+      return ReaderThemePreset(
+        name: '自定义',
+        background: bg,
+        text: txt,
+        secondaryText: txt.withValues(alpha: 0.6),
+        isDark: dark,
+      );
+    }
+    return kReaderThemes[themeIndex.clamp(0, kReaderThemes.length - 1)];
+  }
 
   ReaderSettings copyWith({
     double? fontSize,
+    int? fontWeightIndex,
     double? lineHeight,
+    double? letterSpacing,
     double? paragraphSpacing,
+    int? paragraphIndent,
     double? horizontalPadding,
+    double? verticalPadding,
+    bool? justifyText,
+    PageTurnMode? pageTurnMode,
+    bool? tapToTurn,
+    bool? leftHandMode,
+    bool? showHeader,
+    bool? showFooter,
+    bool? showTime,
+    String? fontFamily,
     int? themeIndex,
-    bool? isScrollMode,
+    bool? useCustomColors,
+    int? customBgColor,
+    int? customTextColor,
   }) {
     return ReaderSettings(
       fontSize: fontSize ?? this.fontSize,
+      fontWeightIndex: fontWeightIndex ?? this.fontWeightIndex,
       lineHeight: lineHeight ?? this.lineHeight,
+      letterSpacing: letterSpacing ?? this.letterSpacing,
       paragraphSpacing: paragraphSpacing ?? this.paragraphSpacing,
+      paragraphIndent: paragraphIndent ?? this.paragraphIndent,
       horizontalPadding: horizontalPadding ?? this.horizontalPadding,
+      verticalPadding: verticalPadding ?? this.verticalPadding,
+      justifyText: justifyText ?? this.justifyText,
+      pageTurnMode: pageTurnMode ?? this.pageTurnMode,
+      tapToTurn: tapToTurn ?? this.tapToTurn,
+      leftHandMode: leftHandMode ?? this.leftHandMode,
+      showHeader: showHeader ?? this.showHeader,
+      showFooter: showFooter ?? this.showFooter,
+      showTime: showTime ?? this.showTime,
+      fontFamily: fontFamily ?? this.fontFamily,
       themeIndex: themeIndex ?? this.themeIndex,
-      isScrollMode: isScrollMode ?? this.isScrollMode,
+      useCustomColors: useCustomColors ?? this.useCustomColors,
+      customBgColor: customBgColor ?? this.customBgColor,
+      customTextColor: customTextColor ?? this.customTextColor,
     );
   }
 
   String toJsonString() => jsonEncode({
         'fontSize': fontSize,
+        'fontWeightIndex': fontWeightIndex,
         'lineHeight': lineHeight,
+        'letterSpacing': letterSpacing,
         'paragraphSpacing': paragraphSpacing,
+        'paragraphIndent': paragraphIndent,
         'horizontalPadding': horizontalPadding,
+        'verticalPadding': verticalPadding,
+        'justifyText': justifyText,
+        'pageTurnMode': pageTurnMode.index,
+        'tapToTurn': tapToTurn,
+        'leftHandMode': leftHandMode,
+        'showHeader': showHeader,
+        'showFooter': showFooter,
+        'showTime': showTime,
+        'fontFamily': fontFamily,
         'themeIndex': themeIndex,
-        'isScrollMode': isScrollMode,
+        'useCustomColors': useCustomColors,
+        'customBgColor': customBgColor,
+        'customTextColor': customTextColor,
       });
 
   factory ReaderSettings.fromJsonString(String? raw) {
     if (raw == null || raw.isEmpty) return const ReaderSettings();
     try {
       final map = jsonDecode(raw) as Map<String, dynamic>;
+      final modeIdx = (map['pageTurnMode'] as num?)?.toInt() ?? 0;
       return ReaderSettings(
         fontSize: (map['fontSize'] as num?)?.toDouble() ?? 19.0,
+        fontWeightIndex: (map['fontWeightIndex'] as num?)?.toInt() ?? 1,
         lineHeight: (map['lineHeight'] as num?)?.toDouble() ?? 1.75,
+        letterSpacing: (map['letterSpacing'] as num?)?.toDouble() ?? 0.2,
         paragraphSpacing: (map['paragraphSpacing'] as num?)?.toDouble() ?? 12.0,
+        paragraphIndent: (map['paragraphIndent'] as num?)?.toInt() ?? 2,
         horizontalPadding:
             (map['horizontalPadding'] as num?)?.toDouble() ?? 20.0,
+        verticalPadding: (map['verticalPadding'] as num?)?.toDouble() ?? 16.0,
+        justifyText: map['justifyText'] != false,
+        pageTurnMode: PageTurnMode
+            .values[modeIdx.clamp(0, PageTurnMode.values.length - 1)],
+        tapToTurn: map['tapToTurn'] != false,
+        leftHandMode: map['leftHandMode'] == true,
+        showHeader: map['showHeader'] != false,
+        showFooter: map['showFooter'] != false,
+        showTime: map['showTime'] != false,
+        fontFamily: (map['fontFamily'] ?? '').toString(),
         themeIndex: (map['themeIndex'] as num?)?.toInt() ?? 0,
-        isScrollMode: map['isScrollMode'] == true,
+        useCustomColors: map['useCustomColors'] == true,
+        customBgColor: (map['customBgColor'] as num?)?.toInt() ?? 0xFFF5EFE0,
+        customTextColor:
+            (map['customTextColor'] as num?)?.toInt() ?? 0xFF2D261E,
       );
     } catch (_) {
       return const ReaderSettings();

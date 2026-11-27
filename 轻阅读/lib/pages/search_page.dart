@@ -34,8 +34,8 @@ class _SearchPageState extends State<SearchPage> {
     final query = rawQuery.trim();
     if (query.isEmpty) return;
 
-    final p = widget.appState.activeProfile;
-    if (p == null) return;
+    final p = widget.appState.server;
+    if (!p.isValid) return;
 
     final enabledSources =
         widget.appState.sources.where((s) => s.enabled).toList();

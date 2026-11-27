@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
+import '../services/font_manager.dart';
 import '../services/read_api_service.dart';
 
 class SeedColorOption {
@@ -18,28 +19,43 @@ const List<SeedColorOption> kSeedColors = [
   SeedColorOption('雾霭紫', Color(0xFF6B5B95)),
   SeedColorOption('琥珀金', Color(0xFFAF7A1B)),
   SeedColorOption('深青色', Color(0xFF006A6A)),
+  SeedColorOption('樱花粉', Color(0xFFC25E7C)),
+  SeedColorOption('冰川蓝', Color(0xFF2B7BBA)),
+  SeedColorOption('抹茶绿', Color(0xFF6D8B48)),
+  SeedColorOption('赤陶橙', Color(0xFFD06A32)),
+  SeedColorOption('暮光紫', Color(0xFF564D80)),
+  SeedColorOption('炭墨灰', Color(0xFF4F5D6B)),
 ];
 
 class AppState extends ChangeNotifier {
-  static const _kProfilesKey = 'server_profiles_v1';
-  static const _kActiveProfileIdKey = 'active_profile_id_v1';
+  static const _kServerConfigKey = 'server_config_v2';
+  static const _kLegacyProfilesKey = 'server_profiles_v1';
   static const _kThemeModeKey = 'theme_mode_v1';
   static const _kSeedColorKey = 'seed_color_index_v1';
+  static const _kUseCustomSeedKey = 'use_custom_seed_v1';
+  static const _kCustomSeedColorKey = 'custom_seed_color_v1';
   static const _kGridViewKey = 'bookshelf_grid_view_v1';
-  static const _kReaderSettingsKey = 'reader_settings_v1';
+  static const _kReaderSettingsKey = 'reader_settings_v2';
   static const _kSearchHistoryKey = 'search_history_v1';
+  static const _kCustomFontsKey = 'custom_fonts_v1';
+  static const _kReadingStatsKey = 'reading_stats_v1';
 
   final ReadApiService api = ReadApiService();
+  final FontManager fontManager = FontManager();
 
   bool initialized = false;
-  List<ServerProfile> profiles = [];
-  String? activeProfileId;
+  ServerConfig server = const ServerConfig();
 
   ThemeMode themeMode = ThemeMode.system;
   int seedColorIndex = 0;
+  bool useCustomSeedColor = false;
+  int customSeedColorValue = 0xFF3F51B5;
+
   bool isGridView = true;
   ReaderSettings readerSettings = const ReaderSettings();
   List<String> searchHistory = [];
+  List<CustomFontItem> customFonts = [];
+  List<ReadingStatItem> readingStats = [];
 
   List<BookItem> bookshelf = [];
   List<BookGroupItem> groups = [];
@@ -47,57 +63,87 @@ class AppState extends ChangeNotifier {
   bool loadingBookshelf = false;
   String? bookshelfError;
 
-  ServerProfile? get activeProfile {
-    if (profiles.isEmpty) return null;
-    if (activeProfileId == null) return profiles.first;
-    for (final p in profiles) {
-      if (p.id == activeProfileId) return p;
-    }
-    return profiles.first;
-  }
+  bool get isLoggedIn => server.isValid;
 
-  bool get isLoggedIn =>
-      activeProfile != null &&
-      activeProfile!.baseUrl.isNotEmpty &&
-      activeProfile!.accessToken.isNotEmpty;
-
-  Color get seedColor =>
-      kSeedColors[seedColorIndex.clamp(0, kSeedColors.length - 1)].color;
+  Color get seedColor => useCustomSeedColor
+      ? Color(customSeedColorValue)
+      : kSeedColors[seedColorIndex.clamp(0, kSeedColors.length - 1)].color;
 
   bool isInBookshelf(String bookUrl) {
     return bookshelf.any((b) => b.bookUrl == bookUrl);
   }
 
   String resolveCover(String rawCoverUrl) {
-    final p = activeProfile;
-    if (p == null) return rawCoverUrl;
-    return api.resolveCoverUrl(p.baseUrl, rawCoverUrl);
+    if (server.baseUrl.isEmpty) return rawCoverUrl;
+    return api.resolveCoverUrl(server.baseUrl, rawCoverUrl);
   }
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
 
-    final rawProfiles = prefs.getString(_kProfilesKey);
-    if (rawProfiles != null && rawProfiles.isNotEmpty) {
+    final rawServer = prefs.getString(_kServerConfigKey);
+    if (rawServer != null && rawServer.isNotEmpty) {
       try {
-        final decoded = jsonDecode(rawProfiles) as List;
-        profiles = decoded
-            .whereType<Map<String, dynamic>>()
-            .map(ServerProfile.fromJson)
-            .toList();
+        server = ServerConfig.fromJson(
+          jsonDecode(rawServer) as Map<String, dynamic>,
+        );
       } catch (_) {}
+    } else {
+      // Migrate from v1 profiles if present.
+      final legacy = prefs.getString(_kLegacyProfilesKey);
+      if (legacy != null && legacy.isNotEmpty) {
+        try {
+          final list = jsonDecode(legacy) as List;
+          if (list.isNotEmpty && list.first is Map<String, dynamic>) {
+            final first = list.first as Map<String, dynamic>;
+            server = ServerConfig(
+              baseUrl: (first['baseUrl'] ?? '').toString(),
+              username: (first['username'] ?? '').toString(),
+              accessToken: (first['accessToken'] ?? '').toString(),
+            );
+            await _persistServer();
+          }
+        } catch (_) {}
+      }
     }
-    activeProfileId = prefs.getString(_kActiveProfileIdKey);
 
     final tm = prefs.getInt(_kThemeModeKey);
     if (tm != null && tm >= 0 && tm < ThemeMode.values.length) {
       themeMode = ThemeMode.values[tm];
     }
     seedColorIndex = prefs.getInt(_kSeedColorKey) ?? 0;
+    useCustomSeedColor = prefs.getBool(_kUseCustomSeedKey) ?? false;
+    customSeedColorValue = prefs.getInt(_kCustomSeedColorKey) ?? 0xFF3F51B5;
     isGridView = prefs.getBool(_kGridViewKey) ?? true;
     readerSettings =
         ReaderSettings.fromJsonString(prefs.getString(_kReaderSettingsKey));
     searchHistory = prefs.getStringList(_kSearchHistoryKey) ?? [];
+
+    final rawFonts = prefs.getString(_kCustomFontsKey);
+    if (rawFonts != null && rawFonts.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawFonts) as List;
+        customFonts = decoded
+            .whereType<Map<String, dynamic>>()
+            .map(CustomFontItem.fromJson)
+            .toList();
+        for (final f in customFonts) {
+          await fontManager.loadFontItem(f);
+        }
+      } catch (_) {}
+    }
+
+    final rawStats = prefs.getString(_kReadingStatsKey);
+    if (rawStats != null && rawStats.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawStats) as List;
+        readingStats = decoded
+            .whereType<Map<String, dynamic>>()
+            .map(ReadingStatItem.fromJson)
+            .toList();
+        readingStats.sort((a, b) => b.lastReadAt.compareTo(a.lastReadAt));
+      } catch (_) {}
+    }
 
     initialized = true;
     notifyListeners();
@@ -107,25 +153,15 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> _persistProfiles() async {
+  Future<void> _persistServer() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _kProfilesKey,
-      jsonEncode(profiles.map((e) => e.toJson()).toList()),
-    );
-    if (activeProfileId != null) {
-      await prefs.setString(_kActiveProfileIdKey, activeProfileId!);
-    } else {
-      await prefs.remove(_kActiveProfileIdKey);
-    }
+    await prefs.setString(_kServerConfigKey, jsonEncode(server.toJson()));
   }
 
-  Future<void> loginAndSaveProfile({
-    required String label,
+  Future<void> login({
     required String baseUrl,
     required String username,
     required String password,
-    String? existingId,
   }) async {
     final normalizedUrl = api.normalizeBaseUrl(baseUrl);
     final token = await api.login(
@@ -133,70 +169,27 @@ class AppState extends ChangeNotifier {
       username: username.trim(),
       password: password,
     );
-
-    final id = existingId ?? DateTime.now().millisecondsSinceEpoch.toString();
-    final profile = ServerProfile(
-      id: id,
-      label: label.trim().isEmpty ? '我的 NAS' : label.trim(),
+    server = ServerConfig(
       baseUrl: normalizedUrl,
       username: username.trim(),
       accessToken: token,
     );
-
-    final idx = profiles.indexWhere((p) => p.id == id);
-    if (idx >= 0) {
-      profiles[idx] = profile;
-    } else {
-      profiles.add(profile);
-    }
-    activeProfileId = profile.id;
-    await _persistProfiles();
+    await _persistServer();
     notifyListeners();
     await refreshAll();
   }
 
-  Future<void> switchProfile(String id) async {
-    activeProfileId = id;
+  Future<void> logout() async {
+    server = server.copyWith(accessToken: '');
     bookshelf = [];
     groups = [];
     sources = [];
-    await _persistProfiles();
-    notifyListeners();
-    await refreshAll();
-  }
-
-  Future<void> removeProfile(String id) async {
-    profiles.removeWhere((p) => p.id == id);
-    if (activeProfileId == id) {
-      activeProfileId = profiles.isNotEmpty ? profiles.first.id : null;
-      bookshelf = [];
-      groups = [];
-      sources = [];
-    }
-    await _persistProfiles();
-    notifyListeners();
-    if (isLoggedIn) {
-      await refreshAll();
-    }
-  }
-
-  Future<void> logoutCurrent() async {
-    final p = activeProfile;
-    if (p == null) return;
-    final idx = profiles.indexWhere((e) => e.id == p.id);
-    if (idx >= 0) {
-      profiles[idx] = p.copyWith(accessToken: '');
-    }
-    bookshelf = [];
-    groups = [];
-    sources = [];
-    await _persistProfiles();
+    await _persistServer();
     notifyListeners();
   }
 
   Future<void> refreshAll() async {
-    final p = activeProfile;
-    if (p == null || p.accessToken.isEmpty) return;
+    if (!server.isValid) return;
 
     loadingBookshelf = true;
     bookshelfError = null;
@@ -204,9 +197,19 @@ class AppState extends ChangeNotifier {
 
     try {
       final results = await Future.wait([
-        api.getBookshelf(baseUrl: p.baseUrl, accessToken: p.accessToken),
-        api.getGroups(baseUrl: p.baseUrl, accessToken: p.accessToken),
-        api.getBookSources(baseUrl: p.baseUrl, accessToken: p.accessToken),
+        api.getBookshelf(
+          baseUrl: server.baseUrl,
+          accessToken: server.accessToken,
+        ),
+        api.getGroups(
+          baseUrl: server.baseUrl,
+          accessToken: server.accessToken,
+        ),
+        api.getBookSources(
+          baseUrl: server.baseUrl,
+          accessToken: server.accessToken,
+          includeDisabled: true,
+        ),
       ]);
       bookshelf = results[0] as List<BookItem>;
       groups = results[1] as List<BookGroupItem>;
@@ -219,23 +222,31 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> refreshSourcesOnly() async {
+    if (!server.isValid) return;
+    sources = await api.getBookSources(
+      baseUrl: server.baseUrl,
+      accessToken: server.accessToken,
+      includeDisabled: true,
+    );
+    notifyListeners();
+  }
+
   Future<void> addBookToShelf(BookItem book) async {
-    final p = activeProfile;
-    if (p == null) return;
+    if (!server.isValid) return;
     await api.saveBook(
-      baseUrl: p.baseUrl,
-      accessToken: p.accessToken,
+      baseUrl: server.baseUrl,
+      accessToken: server.accessToken,
       book: book,
     );
     await refreshAll();
   }
 
   Future<void> removeBookFromShelf(BookItem book) async {
-    final p = activeProfile;
-    if (p == null) return;
+    if (!server.isValid) return;
     await api.deleteBook(
-      baseUrl: p.baseUrl,
-      accessToken: p.accessToken,
+      baseUrl: server.baseUrl,
+      accessToken: server.accessToken,
       book: book,
     );
     bookshelf.removeWhere((b) => b.bookUrl == book.bookUrl);
@@ -261,6 +272,42 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> recordReadingTime({
+    required BookItem book,
+    required int addedSeconds,
+  }) async {
+    if (addedSeconds <= 2) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final idx = readingStats.indexWhere((s) => s.bookUrl == book.bookUrl);
+    if (idx >= 0) {
+      final old = readingStats[idx];
+      readingStats[idx] = ReadingStatItem(
+        bookUrl: book.bookUrl,
+        bookName: book.name,
+        author: book.author,
+        readSeconds: old.readSeconds + addedSeconds,
+        lastReadAt: now,
+      );
+    } else {
+      readingStats.add(
+        ReadingStatItem(
+          bookUrl: book.bookUrl,
+          bookName: book.name,
+          author: book.author,
+          readSeconds: addedSeconds,
+          lastReadAt: now,
+        ),
+      );
+    }
+    readingStats.sort((a, b) => b.lastReadAt.compareTo(a.lastReadAt));
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _kReadingStatsKey,
+      jsonEncode(readingStats.map((e) => e.toJson()).toList()),
+    );
+  }
+
   Future<void> setThemeMode(ThemeMode mode) async {
     themeMode = mode;
     notifyListeners();
@@ -268,11 +315,22 @@ class AppState extends ChangeNotifier {
     await prefs.setInt(_kThemeModeKey, mode.index);
   }
 
-  Future<void> setSeedColorIndex(int index) async {
+  Future<void> setPresetSeedColor(int index) async {
     seedColorIndex = index;
+    useCustomSeedColor = false;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kSeedColorKey, index);
+    await prefs.setBool(_kUseCustomSeedKey, false);
+  }
+
+  Future<void> setCustomSeedColor(Color color) async {
+    customSeedColorValue = color.toARGB32();
+    useCustomSeedColor = true;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kCustomSeedColorKey, customSeedColorValue);
+    await prefs.setBool(_kUseCustomSeedKey, true);
   }
 
   Future<void> toggleGridView() async {
@@ -287,6 +345,30 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kReaderSettingsKey, next.toJsonString());
+  }
+
+  Future<void> addCustomFont(CustomFontItem item) async {
+    customFonts.add(item);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _kCustomFontsKey,
+      jsonEncode(customFonts.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  Future<void> removeCustomFont(CustomFontItem item) async {
+    customFonts.removeWhere((f) => f.id == item.id);
+    if (readerSettings.fontFamily == item.familyName) {
+      await updateReaderSettings(readerSettings.copyWith(fontFamily: ''));
+    }
+    await fontManager.deleteFontFile(item);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _kCustomFontsKey,
+      jsonEncode(customFonts.map((e) => e.toJson()).toList()),
+    );
   }
 
   Future<void> addSearchHistory(String query) async {
