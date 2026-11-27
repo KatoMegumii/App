@@ -4,6 +4,20 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 
+class _PageBlock {
+  final String text;
+  final bool isTitle;
+  final double indentWidth;
+  final double bottomSpacing;
+
+  const _PageBlock({
+    required this.text,
+    this.isTitle = false,
+    this.indentWidth = 0.0,
+    this.bottomSpacing = 0.0,
+  });
+}
+
 class ReaderPage extends StatefulWidget {
   final AppState appState;
   final BookItem book;
@@ -28,7 +42,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   int _chapterIndex = 0;
   int _pageIndex = 0;
-  List<String> _pages = [];
+  List<List<_PageBlock>> _pages = [];
   String _rawText = '';
   bool _loading = true;
   String? _error;
@@ -40,7 +54,7 @@ class _ReaderPageState extends State<ReaderPage> {
   PageController? _pageController;
   final ScrollController _scrollController = ScrollController();
 
-  Size _lastViewport = Size.zero;
+  Size _lastBodySize = Size.zero;
   int _lastSettingsHash = 0;
 
   @override
@@ -195,8 +209,8 @@ class _ReaderPageState extends State<ReaderPage> {
       _lastSettingsHash = 0;
       _pages = [];
 
-      if (_lastViewport != Size.zero) {
-        _paginate(_lastViewport);
+      if (_lastBodySize != Size.zero) {
+        _paginate(_lastBodySize);
       }
 
       int targetPage = 0;
@@ -253,30 +267,55 @@ class _ReaderPageState extends State<ReaderPage> {
     } catch (_) {}
   }
 
-  String _formatContent(String raw, ReaderSettings settings) {
-    final indent = '　' * settings.paragraphIndent;
-    final lines = raw
+  List<String> _extractParagraphs(String raw) {
+    final list = raw
         .replaceAll('\r\n', '\n')
         .split('\n')
-        .map((e) => e.trim())
+        .map((e) => e.replaceAll(RegExp(r'^[\s\u3000]+|[\s\u3000]+$'), ''))
         .where((e) => e.isNotEmpty)
-        .map((e) => '$indent$e')
         .toList();
-    if (lines.isEmpty) return '$indent（本章内容为空）';
-    final gap = settings.paragraphSpacing >= 18
-        ? '\n\n\n'
-        : (settings.paragraphSpacing >= 6 ? '\n\n' : '\n');
-    return lines.join(gap);
+    if (list.isEmpty) return ['（本章内容为空）'];
+    return list;
   }
 
   TextStyle _bodyTextStyle(ReaderSettings settings, Color color) {
+    final isCustomFont = settings.fontFamily.startsWith('custom_font_');
+    Color effectiveColor = color;
+    List<Shadow>? fauxBoldShadows;
+
+    if (isCustomFont) {
+      if (settings.fontWeightIndex == 0) {
+        effectiveColor = color.withValues(alpha: 0.78);
+      } else if (settings.fontWeightIndex == 2) {
+        fauxBoldShadows = [
+          Shadow(color: color, offset: const Offset(0.4, 0)),
+          Shadow(color: color, offset: const Offset(0, 0.2)),
+        ];
+      } else if (settings.fontWeightIndex == 3) {
+        fauxBoldShadows = [
+          Shadow(color: color, offset: const Offset(0.7, 0)),
+          Shadow(color: color, offset: const Offset(-0.25, 0)),
+          Shadow(color: color, offset: const Offset(0, 0.35)),
+        ];
+      }
+    }
+
     return TextStyle(
       fontSize: settings.fontSize,
       fontWeight: settings.fontWeight,
       height: settings.lineHeight,
       letterSpacing: settings.letterSpacing,
       fontFamily: settings.fontFamily.isEmpty ? null : settings.fontFamily,
-      color: color,
+      color: effectiveColor,
+      shadows: fauxBoldShadows,
+    );
+  }
+
+  TextStyle _titleTextStyle(ReaderSettings settings, Color color) {
+    return _bodyTextStyle(settings, color).copyWith(
+      fontSize: settings.fontSize + 4,
+      fontWeight: FontWeight.bold,
+      height: 1.4,
     );
   }
 
@@ -321,12 +360,47 @@ class _ReaderPageState extends State<ReaderPage> {
     } catch (_) {}
   }
 
-  void _paginate(Size viewport) {
+  double _measureBlockHeight({
+    required TextPainter painter,
+    required String text,
+    required TextStyle style,
+    required double maxWidth,
+    required double indentWidth,
+    required TextAlign align,
+  }) {
+    painter.textAlign = align;
+    if (indentWidth > 0) {
+      painter.text = TextSpan(
+        style: style,
+        children: [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: SizedBox(width: indentWidth, height: 1),
+          ),
+          TextSpan(text: text),
+        ],
+      );
+      painter.setPlaceholderDimensions([
+        PlaceholderDimensions(
+          size: Size(indentWidth, 1),
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+        ),
+      ]);
+    } else {
+      painter.text = TextSpan(text: text, style: style);
+      painter.setPlaceholderDimensions(const []);
+    }
+    painter.layout(maxWidth: maxWidth);
+    return painter.height;
+  }
+
+  void _paginate(Size bodySize) {
     final settings = widget.appState.readerSettings;
-    final formatted = _formatContent(_rawText, settings);
     final hash = Object.hash(
-      viewport.width.round(),
-      viewport.height.round(),
+      bodySize.width.round(),
+      bodySize.height.round(),
       settings.fontSize,
       settings.fontWeightIndex,
       settings.lineHeight,
@@ -335,68 +409,169 @@ class _ReaderPageState extends State<ReaderPage> {
       settings.paragraphIndent,
       settings.horizontalPadding,
       settings.verticalPadding,
+      settings.justifyText,
       settings.fontFamily,
-      settings.showHeader,
-      settings.showFooter,
-      formatted.hashCode,
+      _rawText.hashCode,
+      _currentChapterTitle.hashCode,
     );
     if (hash == _lastSettingsHash && _pages.isNotEmpty) return;
 
-    _lastViewport = viewport;
+    _lastBodySize = bodySize;
     _lastSettingsHash = hash;
 
     final maxWidth =
-        (viewport.width - settings.horizontalPadding * 2).clamp(120.0, 2000.0);
-    final chromeHeight =
-        (settings.showHeader ? 28.0 : 0.0) +
-        (settings.showFooter ? 30.0 : 0.0) +
-        settings.verticalPadding * 2 +
-        12.0;
-    final maxHeight = (viewport.height - chromeHeight).clamp(160.0, 3000.0);
+        (bodySize.width - settings.horizontalPadding * 2).clamp(120.0, 2000.0);
+    final maxHeight =
+        (bodySize.height - settings.verticalPadding * 2 - 4.0)
+            .clamp(120.0, 3000.0);
 
-    final style = _bodyTextStyle(settings, settings.preset.text);
-    final fullText = '$_currentChapterTitle\n\n$formatted';
-    final pages = <String>[];
-    var start = 0;
+    final bodyStyle = _bodyTextStyle(settings, settings.preset.text);
+    final titleStyle = _titleTextStyle(settings, settings.preset.text);
+    final bodyAlign =
+        settings.justifyText ? TextAlign.justify : TextAlign.left;
+    final indentWidth = settings.paragraphIndent > 0
+        ? (settings.fontSize + settings.letterSpacing) *
+            settings.paragraphIndent
+        : 0.0;
 
     final painter = TextPainter(
       textDirection: TextDirection.ltr,
-      textAlign: settings.justifyText ? TextAlign.justify : TextAlign.left,
+      textScaler: TextScaler.noScaling,
     );
 
-    while (start < fullText.length) {
-      var low = start + 1;
-      var high = fullText.length;
-      var best = low;
+    final singleLineHeight = _measureBlockHeight(
+      painter: painter,
+      text: '测',
+      style: bodyStyle,
+      maxWidth: maxWidth,
+      indentWidth: 0,
+      align: TextAlign.left,
+    );
 
-      while (low <= high) {
-        final mid = (low + high) >> 1;
-        painter.text = TextSpan(
-          text: fullText.substring(start, mid),
+    final pages = <List<_PageBlock>>[];
+    var currentPage = <_PageBlock>[];
+    var remainingHeight = maxHeight;
+
+    void flushPage() {
+      if (currentPage.isNotEmpty) {
+        pages.add(currentPage);
+        currentPage = <_PageBlock>[];
+      }
+      remainingHeight = maxHeight;
+    }
+
+    void layoutParagraph(String text, {required bool isTitle}) {
+      final style = isTitle ? titleStyle : bodyStyle;
+      final align = isTitle ? TextAlign.left : bodyAlign;
+      final paraSpacing =
+          isTitle ? (settings.paragraphSpacing + 8.0) : settings.paragraphSpacing;
+      var cursor = 0;
+      var isFirstChunk = true;
+
+      while (cursor < text.length) {
+        final chunkIndent = (!isTitle && isFirstChunk) ? indentWidth : 0.0;
+        final rest = text.substring(cursor);
+        final fullH = _measureBlockHeight(
+          painter: painter,
+          text: rest,
           style: style,
+          maxWidth: maxWidth,
+          indentWidth: chunkIndent,
+          align: align,
         );
-        painter.layout(maxWidth: maxWidth);
-        if (painter.height <= maxHeight) {
-          best = mid;
-          low = mid + 1;
-        } else {
-          high = mid - 1;
-        }
-      }
 
-      var pageText = fullText.substring(start, best).trimRight();
-      if (pageText.isEmpty) {
-        best = (start + 1).clamp(0, fullText.length);
-        pageText = fullText.substring(start, best);
-      }
-      pages.add(pageText);
-      start = best;
-      while (start < fullText.length && fullText[start] == '\n') {
-        start++;
+        if (fullH <= remainingHeight) {
+          currentPage.add(
+            _PageBlock(
+              text: rest,
+              isTitle: isTitle,
+              indentWidth: chunkIndent,
+              bottomSpacing: paraSpacing,
+            ),
+          );
+          remainingHeight -= (fullH + paraSpacing);
+          if (remainingHeight < singleLineHeight) {
+            flushPage();
+          }
+          return;
+        }
+
+        final minH = isTitle
+            ? _measureBlockHeight(
+                painter: painter,
+                text: rest.substring(0, 1),
+                style: style,
+                maxWidth: maxWidth,
+                indentWidth: chunkIndent,
+                align: align,
+              )
+            : singleLineHeight;
+
+        if (remainingHeight < minH && currentPage.isNotEmpty) {
+          flushPage();
+          continue;
+        }
+
+        // Binary search the longest prefix that fits completely in remainingHeight.
+        var low = 1;
+        var high = rest.length;
+        var best = 0;
+
+        while (low <= high) {
+          final mid = (low + high) >> 1;
+          final h = _measureBlockHeight(
+            painter: painter,
+            text: rest.substring(0, mid),
+            style: style,
+            maxWidth: maxWidth,
+            indentWidth: chunkIndent,
+            align: align,
+          );
+          if (h <= remainingHeight) {
+            best = mid;
+            low = mid + 1;
+          } else {
+            high = mid - 1;
+          }
+        }
+
+        if (best <= 0) {
+          if (currentPage.isNotEmpty) {
+            flushPage();
+            continue;
+          }
+          best = 1;
+        }
+
+        final chunk = rest.substring(0, best);
+        currentPage.add(
+          _PageBlock(
+            text: chunk,
+            isTitle: isTitle,
+            indentWidth: chunkIndent,
+            bottomSpacing: 0,
+          ),
+        );
+        cursor += best;
+        isFirstChunk = false;
+        flushPage();
       }
     }
 
-    _pages = pages.isEmpty ? ['（空章节）'] : pages;
+    layoutParagraph(_currentChapterTitle, isTitle: true);
+    for (final para in _extractParagraphs(_rawText)) {
+      layoutParagraph(para, isTitle: false);
+    }
+
+    if (currentPage.isNotEmpty) {
+      pages.add(currentPage);
+    }
+
+    _pages = pages.isEmpty
+        ? [
+            [const _PageBlock(text: '（空章节）')]
+          ]
+        : pages;
     if (_pageIndex >= _pages.length) {
       _pageIndex = _pages.length - 1;
     }
@@ -451,6 +626,34 @@ class _ReaderPageState extends State<ReaderPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('已经是第一章了')),
       );
+    }
+  }
+
+  void _handleTapZone(Offset localPos, Size areaSize) {
+    if (_showMenu) {
+      _toggleMenu();
+      return;
+    }
+    final col = (localPos.dx / areaSize.width * 3).floor().clamp(0, 2);
+    final row = (localPos.dy / areaSize.height * 3).floor().clamp(0, 2);
+    final zoneIndex = row * 3 + col;
+    final action = widget.appState.readerSettings.actionForZone(zoneIndex);
+
+    switch (action) {
+      case TapZoneAction.prevPage:
+        _prevPage();
+      case TapZoneAction.nextPage:
+        _nextPage();
+      case TapZoneAction.menu:
+        _toggleMenu();
+      case TapZoneAction.prevChapter:
+        if (_chapterIndex > 0) _loadChapter(_chapterIndex - 1);
+      case TapZoneAction.nextChapter:
+        if (_chapterIndex + 1 < _chapters.length) {
+          _loadChapter(_chapterIndex + 1);
+        }
+      case TapZoneAction.none:
+        break;
     }
   }
 
@@ -811,7 +1014,49 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  void _showReaderSettingsSheet() {
+  void _pickTapZoneAction(int zoneIndex) {
+    const zoneNames = [
+      '左上', '中上', '右上',
+      '左中', '正中', '右中',
+      '左下', '中下', '右下',
+    ];
+    final current = widget.appState.readerSettings.actionForZone(zoneIndex);
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return SimpleDialog(
+          title: Text('设置「${zoneNames[zoneIndex]}」点击动作'),
+          children: TapZoneAction.values.map((act) {
+            final selected = act == current;
+            return SimpleDialogOption(
+              onPressed: () {
+                final nextZones =
+                    List<int>.from(widget.appState.readerSettings.tapZoneActions);
+                while (nextZones.length < 9) {
+                  nextZones.add(kDefaultTapZoneActions[nextZones.length]);
+                }
+                nextZones[zoneIndex] = act.index;
+                widget.appState.updateReaderSettings(
+                  widget.appState.readerSettings
+                      .copyWith(tapZoneActions: nextZones),
+                );
+                Navigator.pop(ctx);
+              },
+              child: Row(
+                children: [
+                  Expanded(child: Text(act.label)),
+                  if (selected) const Icon(Icons.check_rounded, size: 18),
+                ],
+              ),
+            );
+          }).toList(),
+        );
+      },
+    );
+  }
+
+  void _showReaderSettingsSheet({int initialTab = 0}) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -819,26 +1064,124 @@ class _ReaderPageState extends State<ReaderPage> {
       builder: (ctx) {
         return DefaultTabController(
           length: 3,
+          initialIndex: initialTab,
           child: AnimatedBuilder(
             animation: widget.appState,
             builder: (_, __) {
               final s = widget.appState.readerSettings;
               final customFonts = widget.appState.customFonts;
+              final isNight = s.preset.isDark;
+              final cs = Theme.of(ctx).colorScheme;
 
               return SizedBox(
-                height: MediaQuery.of(ctx).size.height * 0.64,
+                height: MediaQuery.of(ctx).size.height * 0.68,
                 child: Column(
                   children: [
                     const TabBar(
                       tabs: [
-                        Tab(text: '排版与字体'),
                         Tab(text: '背景与主题'),
-                        Tab(text: '翻页与显示'),
+                        Tab(text: '排版与字体'),
+                        Tab(text: '翻页与点击'),
                       ],
                     ),
                     Expanded(
                       child: TabBarView(
                         children: [
+                          // Tab 0: Background, Theme & Day/Night Toggle
+                          ListView(
+                            padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+                            children: [
+                              Card(
+                                elevation: 0,
+                                color: cs.surfaceContainerHighest
+                                    .withValues(alpha: 0.6),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: SwitchListTile(
+                                  secondary: Icon(
+                                    isNight
+                                        ? Icons.dark_mode_rounded
+                                        : Icons.light_mode_rounded,
+                                  ),
+                                  title: const Text(
+                                    '夜间阅读模式',
+                                    style:
+                                        TextStyle(fontWeight: FontWeight.w600),
+                                  ),
+                                  subtitle: Text(isNight ? '当前：夜间护眼' : '当前：日间模式'),
+                                  value: isNight,
+                                  onChanged: (night) {
+                                    widget.appState.updateReaderSettings(
+                                      s.copyWith(
+                                        themeIndex: night
+                                            ? kReaderThemes.length - 1
+                                            : 0,
+                                        useCustomColors: false,
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              const Text(
+                                '精选护眼与暗黑配色',
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 10,
+                                children: List.generate(kReaderThemes.length,
+                                    (i) {
+                                  final t = kReaderThemes[i];
+                                  final selected =
+                                      !s.useCustomColors && s.themeIndex == i;
+                                  return ChoiceChip(
+                                    avatar: CircleAvatar(
+                                      backgroundColor: t.background,
+                                      radius: 9,
+                                    ),
+                                    label: Text(t.name),
+                                    selected: selected,
+                                    onSelected: (_) {
+                                      widget.appState.updateReaderSettings(
+                                        s.copyWith(
+                                          themeIndex: i,
+                                          useCustomColors: false,
+                                        ),
+                                      );
+                                    },
+                                  );
+                                }),
+                              ),
+                              const SizedBox(height: 20),
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: CircleAvatar(
+                                  backgroundColor: Color(s.customBgColor),
+                                  child: Text(
+                                    'A',
+                                    style: TextStyle(
+                                      color: Color(s.customTextColor),
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                                title: const Text('自定义背景与文字颜色'),
+                                subtitle: Text(
+                                  s.useCustomColors
+                                      ? '当前使用自定义配色'
+                                      : '点击输入 HEX 色值',
+                                ),
+                                trailing: FilledButton.tonal(
+                                  onPressed: _showCustomReaderColorsDialog,
+                                  child: const Text('设置'),
+                                ),
+                              ),
+                            ],
+                          ),
+
                           // Tab 1: Typography & Fonts
                           ListView(
                             padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
@@ -910,29 +1253,52 @@ class _ReaderPageState extends State<ReaderPage> {
                                     .updateReaderSettings(
                                         s.copyWith(fontSize: v)),
                               ),
-                              const SizedBox(height: 6),
-                              Row(
-                                children: [
-                                  const SizedBox(width: 56, child: Text('字重')),
-                                  Expanded(
-                                    child: SegmentedButton<int>(
-                                      segments: const [
-                                        ButtonSegment(value: 0, label: Text('细')),
-                                        ButtonSegment(value: 1, label: Text('常规')),
-                                        ButtonSegment(value: 2, label: Text('中粗')),
-                                        ButtonSegment(value: 3, label: Text('加粗')),
-                                      ],
-                                      selected: {s.fontWeightIndex},
-                                      onSelectionChanged: (val) {
-                                        widget.appState.updateReaderSettings(
-                                          s.copyWith(fontWeightIndex: val.first),
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                ],
+                              const SizedBox(height: 8),
+                              const Text(
+                                '字重 / 加粗',
+                                style: TextStyle(fontWeight: FontWeight.w600),
                               ),
                               const SizedBox(height: 8),
+                              SizedBox(
+                                width: double.infinity,
+                                child: SegmentedButton<int>(
+                                  showSelectedIcon: false,
+                                  style: const ButtonStyle(
+                                    visualDensity: VisualDensity.compact,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  segments: const [
+                                    ButtonSegment(
+                                      value: 0,
+                                      label: Text('偏细',
+                                          maxLines: 1, softWrap: false),
+                                    ),
+                                    ButtonSegment(
+                                      value: 1,
+                                      label: Text('常规',
+                                          maxLines: 1, softWrap: false),
+                                    ),
+                                    ButtonSegment(
+                                      value: 2,
+                                      label: Text('中粗',
+                                          maxLines: 1, softWrap: false),
+                                    ),
+                                    ButtonSegment(
+                                      value: 3,
+                                      label: Text('加粗',
+                                          maxLines: 1, softWrap: false),
+                                    ),
+                                  ],
+                                  selected: {s.fontWeightIndex},
+                                  onSelectionChanged: (val) {
+                                    widget.appState.updateReaderSettings(
+                                      s.copyWith(fontWeightIndex: val.first),
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: 12),
                               _sliderSetting(
                                 label: '行距',
                                 value: s.lineHeight,
@@ -959,8 +1325,8 @@ class _ReaderPageState extends State<ReaderPage> {
                                 label: '段距',
                                 value: s.paragraphSpacing,
                                 min: 0,
-                                max: 24,
-                                divisions: 4,
+                                max: 40,
+                                divisions: 40,
                                 display: '${s.paragraphSpacing.round()}',
                                 onChanged: (v) => widget.appState
                                     .updateReaderSettings(
@@ -971,7 +1337,7 @@ class _ReaderPageState extends State<ReaderPage> {
                                 value: s.horizontalPadding,
                                 min: 8,
                                 max: 40,
-                                divisions: 16,
+                                divisions: 32,
                                 display: '${s.horizontalPadding.round()}',
                                 onChanged: (v) => widget.appState
                                     .updateReaderSettings(
@@ -980,34 +1346,53 @@ class _ReaderPageState extends State<ReaderPage> {
                               _sliderSetting(
                                 label: '上下距',
                                 value: s.verticalPadding,
-                                min: 8,
-                                max: 44,
-                                divisions: 18,
+                                min: 4,
+                                max: 40,
+                                divisions: 36,
                                 display: '${s.verticalPadding.round()}',
                                 onChanged: (v) => widget.appState
                                     .updateReaderSettings(
                                         s.copyWith(verticalPadding: v)),
                               ),
-                              const SizedBox(height: 6),
-                              Row(
-                                children: [
-                                  const SizedBox(width: 56, child: Text('缩进')),
-                                  Expanded(
-                                    child: SegmentedButton<int>(
-                                      segments: const [
-                                        ButtonSegment(value: 0, label: Text('无')),
-                                        ButtonSegment(value: 2, label: Text('2字')),
-                                        ButtonSegment(value: 4, label: Text('4字')),
-                                      ],
-                                      selected: {s.paragraphIndent},
-                                      onSelectionChanged: (val) {
-                                        widget.appState.updateReaderSettings(
-                                          s.copyWith(paragraphIndent: val.first),
-                                        );
-                                      },
-                                    ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                '段首缩进',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                width: double.infinity,
+                                child: SegmentedButton<int>(
+                                  showSelectedIcon: false,
+                                  style: const ButtonStyle(
+                                    visualDensity: VisualDensity.compact,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
                                   ),
-                                ],
+                                  segments: const [
+                                    ButtonSegment(
+                                      value: 0,
+                                      label: Text('无缩进',
+                                          maxLines: 1, softWrap: false),
+                                    ),
+                                    ButtonSegment(
+                                      value: 2,
+                                      label: Text('缩进 2 字',
+                                          maxLines: 1, softWrap: false),
+                                    ),
+                                    ButtonSegment(
+                                      value: 4,
+                                      label: Text('缩进 4 字',
+                                          maxLines: 1, softWrap: false),
+                                    ),
+                                  ],
+                                  selected: {s.paragraphIndent},
+                                  onSelectionChanged: (val) {
+                                    widget.appState.updateReaderSettings(
+                                      s.copyWith(paragraphIndent: val.first),
+                                    );
+                                  },
+                                ),
                               ),
                               const SizedBox(height: 8),
                               SwitchListTile(
@@ -1021,67 +1406,7 @@ class _ReaderPageState extends State<ReaderPage> {
                             ],
                           ),
 
-                          // Tab 2: Themes & Custom Colors
-                          ListView(
-                            padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-                            children: [
-                              const Text(
-                                '精选护眼与暗黑配色',
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                              ),
-                              const SizedBox(height: 12),
-                              Wrap(
-                                spacing: 10,
-                                runSpacing: 10,
-                                children: List.generate(kReaderThemes.length,
-                                    (i) {
-                                  final t = kReaderThemes[i];
-                                  final selected =
-                                      !s.useCustomColors && s.themeIndex == i;
-                                  return ChoiceChip(
-                                    avatar: CircleAvatar(
-                                      backgroundColor: t.background,
-                                      radius: 9,
-                                    ),
-                                    label: Text(t.name),
-                                    selected: selected,
-                                    onSelected: (_) {
-                                      widget.appState.updateReaderSettings(
-                                        s.copyWith(
-                                          themeIndex: i,
-                                          useCustomColors: false,
-                                        ),
-                                      );
-                                    },
-                                  );
-                                }),
-                              ),
-                              const SizedBox(height: 20),
-                              ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: CircleAvatar(
-                                  backgroundColor: Color(s.customBgColor),
-                                  child: Text(
-                                    'A',
-                                    style: TextStyle(
-                                      color: Color(s.customTextColor),
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                                title: const Text('自定义背景与文字颜色'),
-                                subtitle: Text(
-                                  s.useCustomColors ? '当前使用自定义配色' : '点击输入 HEX 色值',
-                                ),
-                                trailing: FilledButton.tonal(
-                                  onPressed: _showCustomReaderColorsDialog,
-                                  child: const Text('设置'),
-                                ),
-                              ),
-                            ],
-                          ),
-
-                          // Tab 3: Page turn & Display
+                          // Tab 2: Page turn, 3x3 Tap Zone Grid & Display
                           ListView(
                             padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
                             children: [
@@ -1090,45 +1415,127 @@ class _ReaderPageState extends State<ReaderPage> {
                                 style: TextStyle(fontWeight: FontWeight.bold),
                               ),
                               const SizedBox(height: 10),
-                              SegmentedButton<PageTurnMode>(
-                                segments: const [
-                                  ButtonSegment(
-                                    value: PageTurnMode.slide,
-                                    label: Text('左右滑动'),
+                              SizedBox(
+                                width: double.infinity,
+                                child: SegmentedButton<PageTurnMode>(
+                                  showSelectedIcon: false,
+                                  style: const ButtonStyle(
+                                    visualDensity: VisualDensity.compact,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
                                   ),
-                                  ButtonSegment(
-                                    value: PageTurnMode.none,
-                                    label: Text('无动画'),
+                                  segments: const [
+                                    ButtonSegment(
+                                      value: PageTurnMode.slide,
+                                      label: Text('左右滑动',
+                                          maxLines: 1, softWrap: false),
+                                    ),
+                                    ButtonSegment(
+                                      value: PageTurnMode.none,
+                                      label: Text('无动画',
+                                          maxLines: 1, softWrap: false),
+                                    ),
+                                    ButtonSegment(
+                                      value: PageTurnMode.scroll,
+                                      label: Text('上下滚动',
+                                          maxLines: 1, softWrap: false),
+                                    ),
+                                  ],
+                                  selected: {s.pageTurnMode},
+                                  onSelectionChanged: (val) {
+                                    widget.appState.updateReaderSettings(
+                                      s.copyWith(pageTurnMode: val.first),
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: 18),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text(
+                                    '九宫格点击区域自定义',
+                                    style:
+                                        TextStyle(fontWeight: FontWeight.bold),
                                   ),
-                                  ButtonSegment(
-                                    value: PageTurnMode.scroll,
-                                    label: Text('上下滚动'),
+                                  TextButton(
+                                    onPressed: () {
+                                      widget.appState.updateReaderSettings(
+                                        s.copyWith(
+                                          tapZoneActions:
+                                              List<int>.from(
+                                                  kDefaultTapZoneActions),
+                                        ),
+                                      );
+                                    },
+                                    child: const Text('恢复默认'),
                                   ),
                                 ],
-                                selected: {s.pageTurnMode},
-                                onSelectionChanged: (val) {
-                                  widget.appState.updateReaderSettings(
-                                    s.copyWith(pageTurnMode: val.first),
+                              ),
+                              const SizedBox(height: 6),
+                              GridView.builder(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                itemCount: 9,
+                                gridDelegate:
+                                    const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 3,
+                                  mainAxisSpacing: 8,
+                                  crossAxisSpacing: 8,
+                                  childAspectRatio: 1.8,
+                                ),
+                                itemBuilder: (_, idx) {
+                                  const zoneLabels = [
+                                    '左上', '中上', '右上',
+                                    '左中', '正中', '右中',
+                                    '左下', '中下', '右下',
+                                  ];
+                                  final act = s.actionForZone(idx);
+                                  final isMenu = act == TapZoneAction.menu;
+                                  return InkWell(
+                                    borderRadius: BorderRadius.circular(14),
+                                    onTap: () => _pickTapZoneAction(idx),
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color: isMenu
+                                            ? cs.primaryContainer
+                                            : cs.surfaceContainerHighest,
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                          color: isMenu
+                                              ? cs.primary
+                                              : cs.outlineVariant,
+                                        ),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            act.label,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.bold,
+                                              color: isMenu
+                                                  ? cs.onPrimaryContainer
+                                                  : cs.onSurface,
+                                            ),
+                                          ),
+                                          Text(
+                                            zoneLabels[idx],
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              color: cs.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   );
                                 },
                               ),
-                              const SizedBox(height: 12),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('点击屏幕左右区域翻页'),
-                                value: s.tapToTurn,
-                                onChanged: (v) => widget.appState
-                                    .updateReaderSettings(
-                                        s.copyWith(tapToTurn: v)),
-                              ),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('左手模式（点击左侧翻下一页）'),
-                                value: s.leftHandMode,
-                                onChanged: (v) => widget.appState
-                                    .updateReaderSettings(
-                                        s.copyWith(leftHandMode: v)),
-                              ),
+                              const SizedBox(height: 16),
                               const Divider(),
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
@@ -1365,6 +1772,37 @@ class _ReaderPageState extends State<ReaderPage> {
     return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
   }
 
+  Widget _buildPageBlockWidget(
+    _PageBlock block,
+    ReaderSettings settings,
+    ReaderThemePreset preset,
+  ) {
+    final style = block.isTitle
+        ? _titleTextStyle(settings, preset.text)
+        : _bodyTextStyle(settings, preset.text);
+    return Padding(
+      padding: EdgeInsets.only(bottom: block.bottomSpacing),
+      child: RichText(
+        textScaler: TextScaler.noScaling,
+        textAlign: block.isTitle
+            ? TextAlign.left
+            : (settings.justifyText ? TextAlign.justify : TextAlign.left),
+        text: TextSpan(
+          style: style,
+          children: [
+            if (block.indentWidth > 0)
+              WidgetSpan(
+                alignment: PlaceholderAlignment.baseline,
+                baseline: TextBaseline.alphabetic,
+                child: SizedBox(width: block.indentWidth, height: 1),
+              ),
+            TextSpan(text: block.text),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -1384,7 +1822,7 @@ class _ReaderPageState extends State<ReaderPage> {
               ),
               if (_showMenu) ...[
                 _buildTopOverlay(context),
-                _buildBottomOverlay(context, settings),
+                _buildBottomOverlay(context),
               ],
             ],
           ),
@@ -1434,7 +1872,12 @@ class _ReaderPageState extends State<ReaderPage> {
     }
 
     if (settings.isScrollMode) {
-      final formatted = _formatContent(_rawText, settings);
+      final paragraphs = _extractParagraphs(_rawText);
+      final indentWidth = settings.paragraphIndent > 0
+          ? (settings.fontSize + settings.letterSpacing) *
+              settings.paragraphIndent
+          : 0.0;
+
       return GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTap: _toggleMenu,
@@ -1449,22 +1892,27 @@ class _ReaderPageState extends State<ReaderPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                _currentChapterTitle,
-                style: _bodyTextStyle(settings, preset.text).copyWith(
-                  fontSize: settings.fontSize + 4,
-                  fontWeight: FontWeight.bold,
-                  height: 1.4,
+              _buildPageBlockWidget(
+                _PageBlock(
+                  text: _currentChapterTitle,
+                  isTitle: true,
+                  bottomSpacing: settings.paragraphSpacing + 8,
+                ),
+                settings,
+                preset,
+              ),
+              ...paragraphs.map(
+                (p) => _buildPageBlockWidget(
+                  _PageBlock(
+                    text: p,
+                    indentWidth: indentWidth,
+                    bottomSpacing: settings.paragraphSpacing,
+                  ),
+                  settings,
+                  preset,
                 ),
               ),
-              const SizedBox(height: 20),
-              Text(
-                formatted,
-                textAlign:
-                    settings.justifyText ? TextAlign.justify : TextAlign.left,
-                style: _bodyTextStyle(settings, preset.text),
-              ),
-              const SizedBox(height: 32),
+              const SizedBox(height: 24),
               Row(
                 children: [
                   Expanded(
@@ -1493,45 +1941,23 @@ class _ReaderPageState extends State<ReaderPage> {
     }
 
     return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = Size(constraints.maxWidth, constraints.maxHeight);
-        _paginate(size);
-        _pageController ??= PageController(initialPage: _pageIndex);
-
+      builder: (context, outerConstraints) {
+        final fullSize = Size(
+          outerConstraints.maxWidth,
+          outerConstraints.maxHeight,
+        );
         return GestureDetector(
           behavior: HitTestBehavior.translucent,
-          onTapUp: (details) {
-            if (!settings.tapToTurn) {
-              _toggleMenu();
-              return;
-            }
-            final dx = details.localPosition.dx;
-            final w = constraints.maxWidth;
-            if (dx < w * 0.3) {
-              if (settings.leftHandMode) {
-                _nextPage();
-              } else {
-                _prevPage();
-              }
-            } else if (dx > w * 0.7) {
-              if (settings.leftHandMode) {
-                _prevPage();
-              } else {
-                _nextPage();
-              }
-            } else {
-              _toggleMenu();
-            }
-          },
+          onTapUp: (details) => _handleTapZone(details.localPosition, fullSize),
           child: Column(
             children: [
               if (settings.showHeader)
                 Padding(
                   padding: EdgeInsets.fromLTRB(
                     settings.horizontalPadding,
-                    8,
+                    6,
                     settings.horizontalPadding,
-                    4,
+                    2,
                   ),
                   child: Row(
                     children: [
@@ -1540,6 +1966,7 @@ class _ReaderPageState extends State<ReaderPage> {
                           _currentChapterTitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
+                          textScaler: TextScaler.noScaling,
                           style: TextStyle(
                             fontSize: 12,
                             color: preset.secondaryText,
@@ -1550,25 +1977,38 @@ class _ReaderPageState extends State<ReaderPage> {
                   ),
                 ),
               Expanded(
-                child: PageView.builder(
-                  controller: _pageController,
-                  itemCount: _pages.length,
-                  onPageChanged: (idx) {
-                    setState(() => _pageIndex = idx);
-                  },
-                  itemBuilder: (_, idx) {
-                    return Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: settings.horizontalPadding,
-                        vertical: settings.verticalPadding / 2,
-                      ),
-                      child: Text(
-                        _pages[idx],
-                        textAlign: settings.justifyText
-                            ? TextAlign.justify
-                            : TextAlign.left,
-                        style: _bodyTextStyle(settings, preset.text),
-                      ),
+                child: LayoutBuilder(
+                  builder: (_, bodyConstraints) {
+                    final bodySize = Size(
+                      bodyConstraints.maxWidth,
+                      bodyConstraints.maxHeight,
+                    );
+                    _paginate(bodySize);
+                    _pageController ??= PageController(initialPage: _pageIndex);
+
+                    return PageView.builder(
+                      controller: _pageController,
+                      itemCount: _pages.length,
+                      onPageChanged: (idx) {
+                        setState(() => _pageIndex = idx);
+                      },
+                      itemBuilder: (_, idx) {
+                        final blocks = _pages[idx];
+                        return Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: settings.horizontalPadding,
+                            vertical: settings.verticalPadding,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: blocks
+                                .map((b) =>
+                                    _buildPageBlockWidget(b, settings, preset))
+                                .toList(),
+                          ),
+                        );
+                      },
                     );
                   },
                 ),
@@ -1577,9 +2017,9 @@ class _ReaderPageState extends State<ReaderPage> {
                 Padding(
                   padding: EdgeInsets.fromLTRB(
                     settings.horizontalPadding,
-                    4,
+                    2,
                     settings.horizontalPadding,
-                    10,
+                    8,
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1588,6 +2028,7 @@ class _ReaderPageState extends State<ReaderPage> {
                         _chapters.isEmpty
                             ? ''
                             : '${_chapterIndex + 1}/${_chapters.length} 章 · ${(((_chapterIndex + 1) / _chapters.length) * 100).toStringAsFixed(1)}%',
+                        textScaler: TextScaler.noScaling,
                         style: TextStyle(
                           fontSize: 12,
                           color: preset.secondaryText,
@@ -1598,6 +2039,7 @@ class _ReaderPageState extends State<ReaderPage> {
                           if (settings.showTime) ...[
                             Text(
                               _currentTimeString(),
+                              textScaler: TextScaler.noScaling,
                               style: TextStyle(
                                 fontSize: 12,
                                 color: preset.secondaryText,
@@ -1607,6 +2049,7 @@ class _ReaderPageState extends State<ReaderPage> {
                           ],
                           Text(
                             '${_pageIndex + 1}/${_pages.length}',
+                            textScaler: TextScaler.noScaling,
                             style: TextStyle(
                               fontSize: 12,
                               color: preset.secondaryText,
@@ -1703,10 +2146,9 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _buildBottomOverlay(BuildContext context, ReaderSettings settings) {
+  Widget _buildBottomOverlay(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final maxChapter = (_chapters.length - 1).clamp(1, 100000);
-    final isNight = settings.preset.isDark;
 
     return Positioned(
       bottom: 0,
@@ -1719,7 +2161,7 @@ class _ReaderPageState extends State<ReaderPage> {
         child: SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1766,23 +2208,19 @@ class _ReaderPageState extends State<ReaderPage> {
                       onTap: _showTocAndBookmarkSheet,
                     ),
                     _BottomMenuButton(
-                      icon: isNight
-                          ? Icons.light_mode_rounded
-                          : Icons.dark_mode_rounded,
-                      label: isNight ? '日间' : '夜间',
-                      onTap: () {
-                        widget.appState.updateReaderSettings(
-                          settings.copyWith(
-                            themeIndex: isNight ? 0 : kReaderThemes.length - 1,
-                            useCustomColors: false,
-                          ),
-                        );
-                      },
+                      icon: Icons.palette_outlined,
+                      label: '背景/主题',
+                      onTap: () => _showReaderSettingsSheet(initialTab: 0),
                     ),
                     _BottomMenuButton(
-                      icon: Icons.tune_rounded,
-                      label: '界面与字体',
-                      onTap: _showReaderSettingsSheet,
+                      icon: Icons.text_fields_rounded,
+                      label: '排版/字体',
+                      onTap: () => _showReaderSettingsSheet(initialTab: 1),
+                    ),
+                    _BottomMenuButton(
+                      icon: Icons.touch_app_outlined,
+                      label: '翻页/点击',
+                      onTap: () => _showReaderSettingsSheet(initialTab: 2),
                     ),
                   ],
                 ),
@@ -1812,7 +2250,7 @@ class _BottomMenuButton extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

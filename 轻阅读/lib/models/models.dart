@@ -381,6 +381,40 @@ enum PageTurnMode {
   scroll,
 }
 
+enum TapZoneAction {
+  prevPage,
+  nextPage,
+  menu,
+  prevChapter,
+  nextChapter,
+  none,
+}
+
+extension TapZoneActionExt on TapZoneAction {
+  String get label {
+    switch (this) {
+      case TapZoneAction.prevPage:
+        return '上一页';
+      case TapZoneAction.nextPage:
+        return '下一页';
+      case TapZoneAction.menu:
+        return '呼出菜单';
+      case TapZoneAction.prevChapter:
+        return '上一章';
+      case TapZoneAction.nextChapter:
+        return '下一章';
+      case TapZoneAction.none:
+        return '无操作';
+    }
+  }
+}
+
+const List<int> kDefaultTapZoneActions = [
+  0, 0, 1, // 左上: 上一页, 中上: 上一页, 右上: 下一页
+  0, 2, 1, // 左中: 上一页, 正中: 呼出菜单, 右中: 下一页
+  0, 1, 1, // 左下: 上一页, 中下: 下一页, 右下: 下一页
+];
+
 class ReaderThemePreset {
   final String name;
   final Color background;
@@ -467,8 +501,7 @@ class ReaderSettings {
   final double verticalPadding;
   final bool justifyText;
   final PageTurnMode pageTurnMode;
-  final bool tapToTurn;
-  final bool leftHandMode;
+  final List<int> tapZoneActions;
   final bool showHeader;
   final bool showFooter;
   final bool showTime;
@@ -486,11 +519,10 @@ class ReaderSettings {
     this.paragraphSpacing = 12.0,
     this.paragraphIndent = 2,
     this.horizontalPadding = 20.0,
-    this.verticalPadding = 16.0,
+    this.verticalPadding = 12.0,
     this.justifyText = true,
     this.pageTurnMode = PageTurnMode.slide,
-    this.tapToTurn = true,
-    this.leftHandMode = false,
+    this.tapZoneActions = kDefaultTapZoneActions,
     this.showHeader = true,
     this.showFooter = true,
     this.showTime = true,
@@ -500,6 +532,15 @@ class ReaderSettings {
     this.customBgColor = 0xFFF5EFE0,
     this.customTextColor = 0xFF2D261E,
   });
+
+  TapZoneAction actionForZone(int zoneIndex) {
+    final safeIdx = zoneIndex.clamp(0, 8);
+    final raw = safeIdx < tapZoneActions.length
+        ? tapZoneActions[safeIdx]
+        : kDefaultTapZoneActions[safeIdx];
+    return TapZoneAction
+        .values[raw.clamp(0, TapZoneAction.values.length - 1)];
+  }
 
   bool get isScrollMode => pageTurnMode == PageTurnMode.scroll;
 
@@ -543,8 +584,7 @@ class ReaderSettings {
     double? verticalPadding,
     bool? justifyText,
     PageTurnMode? pageTurnMode,
-    bool? tapToTurn,
-    bool? leftHandMode,
+    List<int>? tapZoneActions,
     bool? showHeader,
     bool? showFooter,
     bool? showTime,
@@ -565,8 +605,7 @@ class ReaderSettings {
       verticalPadding: verticalPadding ?? this.verticalPadding,
       justifyText: justifyText ?? this.justifyText,
       pageTurnMode: pageTurnMode ?? this.pageTurnMode,
-      tapToTurn: tapToTurn ?? this.tapToTurn,
-      leftHandMode: leftHandMode ?? this.leftHandMode,
+      tapZoneActions: tapZoneActions ?? this.tapZoneActions,
       showHeader: showHeader ?? this.showHeader,
       showFooter: showFooter ?? this.showFooter,
       showTime: showTime ?? this.showTime,
@@ -589,8 +628,7 @@ class ReaderSettings {
         'verticalPadding': verticalPadding,
         'justifyText': justifyText,
         'pageTurnMode': pageTurnMode.index,
-        'tapToTurn': tapToTurn,
-        'leftHandMode': leftHandMode,
+        'tapZoneActions': tapZoneActions,
         'showHeader': showHeader,
         'showFooter': showFooter,
         'showTime': showTime,
@@ -606,6 +644,13 @@ class ReaderSettings {
     try {
       final map = jsonDecode(raw) as Map<String, dynamic>;
       final modeIdx = (map['pageTurnMode'] as num?)?.toInt() ?? 0;
+      List<int> zones = kDefaultTapZoneActions;
+      if (map['tapZoneActions'] is List &&
+          (map['tapZoneActions'] as List).length == 9) {
+        zones = (map['tapZoneActions'] as List)
+            .map((e) => (e as num?)?.toInt() ?? 0)
+            .toList();
+      }
       return ReaderSettings(
         fontSize: (map['fontSize'] as num?)?.toDouble() ?? 19.0,
         fontWeightIndex: (map['fontWeightIndex'] as num?)?.toInt() ?? 1,
@@ -615,12 +660,11 @@ class ReaderSettings {
         paragraphIndent: (map['paragraphIndent'] as num?)?.toInt() ?? 2,
         horizontalPadding:
             (map['horizontalPadding'] as num?)?.toDouble() ?? 20.0,
-        verticalPadding: (map['verticalPadding'] as num?)?.toDouble() ?? 16.0,
+        verticalPadding: (map['verticalPadding'] as num?)?.toDouble() ?? 12.0,
         justifyText: map['justifyText'] != false,
         pageTurnMode: PageTurnMode
             .values[modeIdx.clamp(0, PageTurnMode.values.length - 1)],
-        tapToTurn: map['tapToTurn'] != false,
-        leftHandMode: map['leftHandMode'] == true,
+        tapZoneActions: zones,
         showHeader: map['showHeader'] != false,
         showFooter: map['showFooter'] != false,
         showTime: map['showTime'] != false,
