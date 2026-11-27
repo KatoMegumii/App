@@ -1,0 +1,128 @@
+name: Build 轻阅读 (Android APK & iOS IPA)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "轻阅读/**"
+      - ".github/workflows/build-qingread.yml"
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Prepare Flutter Android project
+        run: |
+          rm -rf /tmp/qingread_build
+          mkdir -p /tmp/qingread_build
+          cp -R "轻阅读/." /tmp/qingread_build/
+          cd /tmp/qingread_build
+          flutter create --platforms=android --org com.katomegumii --project-name qingread .
+          rm -rf test
+          python3 - <<'PY'
+          import re, pathlib
+          p = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          txt = p.read_text(encoding="utf-8")
+          if "android.permission.INTERNET" not in txt:
+              txt = txt.replace(
+                  "<application",
+                  '    <uses-permission android:name="android.permission.INTERNET"/>\n    <application',
+                  1,
+              )
+          txt = re.sub(r'android:label="[^"]*"', 'android:label="轻阅读"', txt, count=1)
+          if "usesCleartextTraffic" not in txt:
+              txt = txt.replace(
+                  "<application",
+                  '<application\n        android:usesCleartextTraffic="true"',
+                  1,
+              )
+          p.write_text(txt, encoding="utf-8")
+          PY
+
+      - name: Analyze & Build Android APK
+        working-directory: /tmp/qingread_build
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/qingread-android.apk"
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: qingread-android-apk
+          path: qingread-android.apk
+          retention-days: 14
+
+  build-ios:
+    name: Build iOS Unsigned IPA
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Prepare Flutter iOS project
+        run: |
+          rm -rf /tmp/qingread_build
+          mkdir -p /tmp/qingread_build
+          cp -R "轻阅读/." /tmp/qingread_build/
+          cd /tmp/qingread_build
+          flutter create --platforms=ios --org com.katomegumii --project-name qingread .
+          rm -rf test
+          python3 - <<'PY'
+          import plistlib, pathlib
+          p = pathlib.Path("ios/Runner/Info.plist")
+          with p.open("rb") as f:
+              data = plistlib.load(f)
+          data["CFBundleDisplayName"] = "轻阅读"
+          data["CFBundleName"] = "轻阅读"
+          data["NSAppTransportSecurity"] = {
+              "NSAllowsArbitraryLoads": True,
+              "NSAllowsLocalNetworking": True,
+          }
+          with p.open("wb") as f:
+              plistlib.dump(data, f)
+          PY
+
+      - name: Build iOS Unsigned IPA
+        working-directory: /tmp/qingread_build
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -r -y "$GITHUB_WORKSPACE/qingread-ios-unsigned.ipa" Payload
+
+      - name: Upload iOS Unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: qingread-ios-unsigned-ipa
+          path: qingread-ios-unsigned.ipa
+          retention-days: 14

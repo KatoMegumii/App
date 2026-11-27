@@ -6,6 +6,10 @@ on:
     branches:
       - main
       - master
+    paths:
+      - "Sources/**"
+      - "project.yml"
+      - ".github/workflows/build-ios.yml"
 
 jobs:
   build:
