@@ -586,6 +586,40 @@ const List<ReaderThemePreset> kReaderThemes = [
   ),
 ];
 
+enum HeaderFooterItem {
+  none,
+  bookTitle,
+  chapterTitle,
+  chapterProgress,
+  bookPercent,
+  pageNumber,
+  time,
+  chapterAndPercent,
+}
+
+extension HeaderFooterItemExt on HeaderFooterItem {
+  String get label {
+    switch (this) {
+      case HeaderFooterItem.none:
+        return '不显示';
+      case HeaderFooterItem.bookTitle:
+        return '书名';
+      case HeaderFooterItem.chapterTitle:
+        return '章节名';
+      case HeaderFooterItem.chapterProgress:
+        return '章节数';
+      case HeaderFooterItem.bookPercent:
+        return '阅读进度%';
+      case HeaderFooterItem.pageNumber:
+        return '当前页码';
+      case HeaderFooterItem.time:
+        return '当前时间';
+      case HeaderFooterItem.chapterAndPercent:
+        return '章节+进度';
+    }
+  }
+}
+
 class ReaderSettings {
   final double fontSize;
   final int fontWeightIndex; // 0: w300, 1: w400, 2: w500, 3: w600
@@ -593,14 +627,31 @@ class ReaderSettings {
   final double letterSpacing;
   final double paragraphSpacing;
   final int paragraphIndent; // 0, 2, 4
-  final double horizontalPadding;
-  final double verticalPadding;
+  final double paddingLeft;
+  final double paddingRight;
+  final double paddingTop;
+  final double paddingBottom;
   final bool justifyText;
   final PageTurnMode pageTurnMode;
   final List<int> tapZoneActions;
   final bool showHeader;
   final bool showFooter;
   final bool showTime;
+  final HeaderFooterItem headerLeft;
+  final HeaderFooterItem headerCenter;
+  final HeaderFooterItem headerRight;
+  final HeaderFooterItem footerLeft;
+  final HeaderFooterItem footerCenter;
+  final HeaderFooterItem footerRight;
+  final double headerFooterFontSize;
+  final double headerPaddingTop;
+  final double headerPaddingBottom;
+  final double headerPaddingLeft;
+  final double headerPaddingRight;
+  final double footerPaddingTop;
+  final double footerPaddingBottom;
+  final double footerPaddingLeft;
+  final double footerPaddingRight;
   final String fontFamily; // '' = system, 'serif', 'sans-serif', 'monospace', or custom family
   final int themeIndex;
   final bool useCustomColors;
@@ -614,20 +665,40 @@ class ReaderSettings {
     this.letterSpacing = 0.2,
     this.paragraphSpacing = 12.0,
     this.paragraphIndent = 2,
-    this.horizontalPadding = 20.0,
-    this.verticalPadding = 12.0,
+    this.paddingLeft = 20.0,
+    this.paddingRight = 20.0,
+    this.paddingTop = 12.0,
+    this.paddingBottom = 12.0,
     this.justifyText = true,
     this.pageTurnMode = PageTurnMode.slide,
     this.tapZoneActions = kDefaultTapZoneActions,
     this.showHeader = true,
     this.showFooter = true,
     this.showTime = true,
+    this.headerLeft = HeaderFooterItem.chapterTitle,
+    this.headerCenter = HeaderFooterItem.none,
+    this.headerRight = HeaderFooterItem.none,
+    this.footerLeft = HeaderFooterItem.chapterAndPercent,
+    this.footerCenter = HeaderFooterItem.time,
+    this.footerRight = HeaderFooterItem.pageNumber,
+    this.headerFooterFontSize = 12.0,
+    this.headerPaddingTop = 6.0,
+    this.headerPaddingBottom = 2.0,
+    this.headerPaddingLeft = 20.0,
+    this.headerPaddingRight = 20.0,
+    this.footerPaddingTop = 2.0,
+    this.footerPaddingBottom = 8.0,
+    this.footerPaddingLeft = 20.0,
+    this.footerPaddingRight = 20.0,
     this.fontFamily = '',
     this.themeIndex = 0,
     this.useCustomColors = false,
     this.customBgColor = 0xFFF5EFE0,
     this.customTextColor = 0xFF2D261E,
   });
+
+  double get horizontalPadding => paddingLeft;
+  double get verticalPadding => paddingTop;
 
   TapZoneAction actionForZone(int zoneIndex) {
     final safeIdx = zoneIndex.clamp(0, 8);
@@ -676,14 +747,31 @@ class ReaderSettings {
     double? letterSpacing,
     double? paragraphSpacing,
     int? paragraphIndent,
-    double? horizontalPadding,
-    double? verticalPadding,
+    double? paddingLeft,
+    double? paddingRight,
+    double? paddingTop,
+    double? paddingBottom,
     bool? justifyText,
     PageTurnMode? pageTurnMode,
     List<int>? tapZoneActions,
     bool? showHeader,
     bool? showFooter,
     bool? showTime,
+    HeaderFooterItem? headerLeft,
+    HeaderFooterItem? headerCenter,
+    HeaderFooterItem? headerRight,
+    HeaderFooterItem? footerLeft,
+    HeaderFooterItem? footerCenter,
+    HeaderFooterItem? footerRight,
+    double? headerFooterFontSize,
+    double? headerPaddingTop,
+    double? headerPaddingBottom,
+    double? headerPaddingLeft,
+    double? headerPaddingRight,
+    double? footerPaddingTop,
+    double? footerPaddingBottom,
+    double? footerPaddingLeft,
+    double? footerPaddingRight,
     String? fontFamily,
     int? themeIndex,
     bool? useCustomColors,
@@ -697,14 +785,31 @@ class ReaderSettings {
       letterSpacing: letterSpacing ?? this.letterSpacing,
       paragraphSpacing: paragraphSpacing ?? this.paragraphSpacing,
       paragraphIndent: paragraphIndent ?? this.paragraphIndent,
-      horizontalPadding: horizontalPadding ?? this.horizontalPadding,
-      verticalPadding: verticalPadding ?? this.verticalPadding,
+      paddingLeft: paddingLeft ?? this.paddingLeft,
+      paddingRight: paddingRight ?? this.paddingRight,
+      paddingTop: paddingTop ?? this.paddingTop,
+      paddingBottom: paddingBottom ?? this.paddingBottom,
       justifyText: justifyText ?? this.justifyText,
       pageTurnMode: pageTurnMode ?? this.pageTurnMode,
       tapZoneActions: tapZoneActions ?? this.tapZoneActions,
       showHeader: showHeader ?? this.showHeader,
       showFooter: showFooter ?? this.showFooter,
       showTime: showTime ?? this.showTime,
+      headerLeft: headerLeft ?? this.headerLeft,
+      headerCenter: headerCenter ?? this.headerCenter,
+      headerRight: headerRight ?? this.headerRight,
+      footerLeft: footerLeft ?? this.footerLeft,
+      footerCenter: footerCenter ?? this.footerCenter,
+      footerRight: footerRight ?? this.footerRight,
+      headerFooterFontSize: headerFooterFontSize ?? this.headerFooterFontSize,
+      headerPaddingTop: headerPaddingTop ?? this.headerPaddingTop,
+      headerPaddingBottom: headerPaddingBottom ?? this.headerPaddingBottom,
+      headerPaddingLeft: headerPaddingLeft ?? this.headerPaddingLeft,
+      headerPaddingRight: headerPaddingRight ?? this.headerPaddingRight,
+      footerPaddingTop: footerPaddingTop ?? this.footerPaddingTop,
+      footerPaddingBottom: footerPaddingBottom ?? this.footerPaddingBottom,
+      footerPaddingLeft: footerPaddingLeft ?? this.footerPaddingLeft,
+      footerPaddingRight: footerPaddingRight ?? this.footerPaddingRight,
       fontFamily: fontFamily ?? this.fontFamily,
       themeIndex: themeIndex ?? this.themeIndex,
       useCustomColors: useCustomColors ?? this.useCustomColors,
@@ -720,20 +825,49 @@ class ReaderSettings {
         'letterSpacing': letterSpacing,
         'paragraphSpacing': paragraphSpacing,
         'paragraphIndent': paragraphIndent,
-        'horizontalPadding': horizontalPadding,
-        'verticalPadding': verticalPadding,
+        'paddingLeft': paddingLeft,
+        'paddingRight': paddingRight,
+        'paddingTop': paddingTop,
+        'paddingBottom': paddingBottom,
+        'horizontalPadding': paddingLeft,
+        'verticalPadding': paddingTop,
         'justifyText': justifyText,
         'pageTurnMode': pageTurnMode.index,
         'tapZoneActions': tapZoneActions,
         'showHeader': showHeader,
         'showFooter': showFooter,
         'showTime': showTime,
+        'headerLeft': headerLeft.index,
+        'headerCenter': headerCenter.index,
+        'headerRight': headerRight.index,
+        'footerLeft': footerLeft.index,
+        'footerCenter': footerCenter.index,
+        'footerRight': footerRight.index,
+        'headerFooterFontSize': headerFooterFontSize,
+        'headerPaddingTop': headerPaddingTop,
+        'headerPaddingBottom': headerPaddingBottom,
+        'headerPaddingLeft': headerPaddingLeft,
+        'headerPaddingRight': headerPaddingRight,
+        'footerPaddingTop': footerPaddingTop,
+        'footerPaddingBottom': footerPaddingBottom,
+        'footerPaddingLeft': footerPaddingLeft,
+        'footerPaddingRight': footerPaddingRight,
         'fontFamily': fontFamily,
         'themeIndex': themeIndex,
         'useCustomColors': useCustomColors,
         'customBgColor': customBgColor,
         'customTextColor': customTextColor,
       });
+
+  static HeaderFooterItem _hfItem(dynamic raw, HeaderFooterItem fallback) {
+    if (raw is num) {
+      final idx = raw.toInt();
+      if (idx >= 0 && idx < HeaderFooterItem.values.length) {
+        return HeaderFooterItem.values[idx];
+      }
+    }
+    return fallback;
+  }
 
   factory ReaderSettings.fromJsonString(String? raw) {
     if (raw == null || raw.isEmpty) return const ReaderSettings();
@@ -747,6 +881,9 @@ class ReaderSettings {
             .map((e) => (e as num?)?.toInt() ?? 0)
             .toList();
       }
+      final legacyH = (map['horizontalPadding'] as num?)?.toDouble() ?? 20.0;
+      final legacyV = (map['verticalPadding'] as num?)?.toDouble() ?? 12.0;
+      final legacyShowTime = map['showTime'] != false;
       return ReaderSettings(
         fontSize: (map['fontSize'] as num?)?.toDouble() ?? 19.0,
         fontWeightIndex: (map['fontWeightIndex'] as num?)?.toInt() ?? 1,
@@ -754,16 +891,45 @@ class ReaderSettings {
         letterSpacing: (map['letterSpacing'] as num?)?.toDouble() ?? 0.2,
         paragraphSpacing: (map['paragraphSpacing'] as num?)?.toDouble() ?? 12.0,
         paragraphIndent: (map['paragraphIndent'] as num?)?.toInt() ?? 2,
-        horizontalPadding:
-            (map['horizontalPadding'] as num?)?.toDouble() ?? 20.0,
-        verticalPadding: (map['verticalPadding'] as num?)?.toDouble() ?? 12.0,
+        paddingLeft: (map['paddingLeft'] as num?)?.toDouble() ?? legacyH,
+        paddingRight: (map['paddingRight'] as num?)?.toDouble() ?? legacyH,
+        paddingTop: (map['paddingTop'] as num?)?.toDouble() ?? legacyV,
+        paddingBottom: (map['paddingBottom'] as num?)?.toDouble() ?? legacyV,
         justifyText: map['justifyText'] != false,
         pageTurnMode: PageTurnMode
             .values[modeIdx.clamp(0, PageTurnMode.values.length - 1)],
         tapZoneActions: zones,
         showHeader: map['showHeader'] != false,
         showFooter: map['showFooter'] != false,
-        showTime: map['showTime'] != false,
+        showTime: legacyShowTime,
+        headerLeft: _hfItem(map['headerLeft'], HeaderFooterItem.chapterTitle),
+        headerCenter: _hfItem(map['headerCenter'], HeaderFooterItem.none),
+        headerRight: _hfItem(map['headerRight'], HeaderFooterItem.none),
+        footerLeft:
+            _hfItem(map['footerLeft'], HeaderFooterItem.chapterAndPercent),
+        footerCenter: _hfItem(
+          map['footerCenter'],
+          legacyShowTime ? HeaderFooterItem.time : HeaderFooterItem.none,
+        ),
+        footerRight: _hfItem(map['footerRight'], HeaderFooterItem.pageNumber),
+        headerFooterFontSize:
+            (map['headerFooterFontSize'] as num?)?.toDouble() ?? 12.0,
+        headerPaddingTop:
+            (map['headerPaddingTop'] as num?)?.toDouble() ?? 6.0,
+        headerPaddingBottom:
+            (map['headerPaddingBottom'] as num?)?.toDouble() ?? 2.0,
+        headerPaddingLeft:
+            (map['headerPaddingLeft'] as num?)?.toDouble() ?? legacyH,
+        headerPaddingRight:
+            (map['headerPaddingRight'] as num?)?.toDouble() ?? legacyH,
+        footerPaddingTop:
+            (map['footerPaddingTop'] as num?)?.toDouble() ?? 2.0,
+        footerPaddingBottom:
+            (map['footerPaddingBottom'] as num?)?.toDouble() ?? 8.0,
+        footerPaddingLeft:
+            (map['footerPaddingLeft'] as num?)?.toDouble() ?? legacyH,
+        footerPaddingRight:
+            (map['footerPaddingRight'] as num?)?.toDouble() ?? legacyH,
         fontFamily: (map['fontFamily'] ?? '').toString(),
         themeIndex: (map['themeIndex'] as num?)?.toInt() ?? 0,
         useCustomColors: map['useCustomColors'] == true,

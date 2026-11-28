@@ -2,6 +2,9 @@ name: Build 轻阅读 (Windows 便携版)
 
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - 'win-*'
 
 jobs:
   build-windows:

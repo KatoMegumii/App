@@ -438,8 +438,10 @@ class _ReaderPageState extends State<ReaderPage> {
       settings.letterSpacing,
       settings.paragraphSpacing,
       settings.paragraphIndent,
-      settings.horizontalPadding,
-      settings.verticalPadding,
+      settings.paddingLeft,
+      settings.paddingRight,
+      settings.paddingTop,
+      settings.paddingBottom,
       settings.justifyText,
       settings.fontFamily,
       _rawText.hashCode,
@@ -451,9 +453,10 @@ class _ReaderPageState extends State<ReaderPage> {
     _lastSettingsHash = hash;
 
     final maxWidth =
-        (bodySize.width - settings.horizontalPadding * 2).clamp(120.0, 2000.0);
+        (bodySize.width - settings.paddingLeft - settings.paddingRight)
+            .clamp(120.0, 2000.0);
     final maxHeight =
-        (bodySize.height - settings.verticalPadding * 2 - 4.0)
+        (bodySize.height - settings.paddingTop - settings.paddingBottom - 4.0)
             .clamp(120.0, 3000.0);
 
     final bodyStyle = _bodyTextStyle(settings, settings.preset.text);
@@ -1087,6 +1090,646 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
+  Widget _headerFooterSlotRow({
+    required String label,
+    required HeaderFooterItem value,
+    required ValueChanged<HeaderFooterItem> onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 72,
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+            ),
+          ),
+          Expanded(
+            child: DropdownButtonFormField<HeaderFooterItem>(
+              value: value,
+              isDense: true,
+              decoration: InputDecoration(
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              items: HeaderFooterItem.values
+                  .map(
+                    (item) => DropdownMenuItem<HeaderFooterItem>(
+                      value: item,
+                      child: Text(
+                        item.label,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) onChanged(v);
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showTypographyFloatingWindow() {
+    if (_showMenu) {
+      setState(() => _showMenu = false);
+      _setImmersive(true);
+    }
+    showDialog(
+      context: context,
+      barrierColor: Colors.transparent,
+      barrierDismissible: true,
+      builder: (ctx) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+          child: DefaultTabController(
+            length: 3,
+            child: AnimatedBuilder(
+              animation: widget.appState,
+              builder: (_, __) {
+                final s = widget.appState.readerSettings;
+                final customFonts = widget.appState.customFonts;
+                final cs = Theme.of(ctx).colorScheme;
+                final maxH =
+                    (MediaQuery.of(ctx).size.height * 0.44).clamp(280.0, 440.0);
+
+                return ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: 460,
+                    maxHeight: maxH,
+                  ),
+                  child: Material(
+                    color: cs.surface.withValues(alpha: 0.94),
+                    elevation: 10,
+                    shadowColor: Colors.black.withValues(alpha: 0.25),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                      side: BorderSide(
+                        color: cs.outlineVariant.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: TabBar(
+                                isScrollable: false,
+                                labelStyle: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                tabs: [
+                                  Tab(text: '字体排版'),
+                                  Tab(text: '边距设置'),
+                                  Tab(text: '页眉页脚'),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '关闭',
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.close_rounded, size: 20),
+                              onPressed: () => Navigator.pop(ctx),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                        ),
+                        Expanded(
+                          child: TabBarView(
+                            children: [
+                              // Sub-tab 0: Fonts & Typography
+                              ListView(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      const Text(
+                                        '阅读字体',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      Row(
+                                        children: [
+                                          TextButton.icon(
+                                            onPressed: _importLocalFont,
+                                            icon: const Icon(
+                                              Icons.folder_open_rounded,
+                                              size: 15,
+                                            ),
+                                            label: const Text(
+                                              '本地',
+                                              style: TextStyle(fontSize: 12),
+                                            ),
+                                          ),
+                                          TextButton.icon(
+                                            onPressed: _showUrlFontDialog,
+                                            icon: const Icon(
+                                              Icons.link_rounded,
+                                              size: 15,
+                                            ),
+                                            label: const Text(
+                                              '网络',
+                                              style: TextStyle(fontSize: 12),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      _fontChip('系统默认', '', s),
+                                      _fontChip('衬线体', 'serif', s),
+                                      _fontChip('无衬线', 'sans-serif', s),
+                                      _fontChip('等宽体', 'monospace', s),
+                                      ...customFonts.map((f) {
+                                        return InputChip(
+                                          label: Text(f.displayName),
+                                          selected:
+                                              s.fontFamily == f.familyName,
+                                          onSelected: (_) {
+                                            widget.appState
+                                                .updateReaderSettings(
+                                              s.copyWith(
+                                                fontFamily: f.familyName,
+                                              ),
+                                            );
+                                          },
+                                          onDeleted: () {
+                                            widget.appState
+                                                .removeCustomFont(f);
+                                          },
+                                        );
+                                      }),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  _sliderSetting(
+                                    label: '字号',
+                                    value: s.fontSize,
+                                    min: 12,
+                                    max: 36,
+                                    divisions: 24,
+                                    display: '${s.fontSize.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(fontSize: v)),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    '字重 / 加粗',
+                                    style:
+                                        TextStyle(fontWeight: FontWeight.w600),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: SegmentedButton<int>(
+                                      showSelectedIcon: false,
+                                      style: const ButtonStyle(
+                                        visualDensity: VisualDensity.compact,
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      segments: const [
+                                        ButtonSegment(
+                                          value: 0,
+                                          label: Text('偏细',
+                                              maxLines: 1, softWrap: false),
+                                        ),
+                                        ButtonSegment(
+                                          value: 1,
+                                          label: Text('常规',
+                                              maxLines: 1, softWrap: false),
+                                        ),
+                                        ButtonSegment(
+                                          value: 2,
+                                          label: Text('中粗',
+                                              maxLines: 1, softWrap: false),
+                                        ),
+                                        ButtonSegment(
+                                          value: 3,
+                                          label: Text('加粗',
+                                              maxLines: 1, softWrap: false),
+                                        ),
+                                      ],
+                                      selected: {s.fontWeightIndex},
+                                      onSelectionChanged: (val) {
+                                        widget.appState.updateReaderSettings(
+                                          s.copyWith(
+                                              fontWeightIndex: val.first),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  _sliderSetting(
+                                    label: '行距',
+                                    value: s.lineHeight,
+                                    min: 1.1,
+                                    max: 2.8,
+                                    divisions: 17,
+                                    display: s.lineHeight.toStringAsFixed(1),
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(lineHeight: v)),
+                                  ),
+                                  _sliderSetting(
+                                    label: '字距',
+                                    value: s.letterSpacing,
+                                    min: -0.5,
+                                    max: 4.0,
+                                    divisions: 18,
+                                    display: s.letterSpacing.toStringAsFixed(1),
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(letterSpacing: v)),
+                                  ),
+                                  _sliderSetting(
+                                    label: '段距',
+                                    value: s.paragraphSpacing,
+                                    min: 0,
+                                    max: 40,
+                                    divisions: 40,
+                                    display: '${s.paragraphSpacing.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(paragraphSpacing: v)),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    '段首缩进',
+                                    style:
+                                        TextStyle(fontWeight: FontWeight.w600),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: SegmentedButton<int>(
+                                      showSelectedIcon: false,
+                                      style: const ButtonStyle(
+                                        visualDensity: VisualDensity.compact,
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      segments: const [
+                                        ButtonSegment(
+                                          value: 0,
+                                          label: Text('无缩进',
+                                              maxLines: 1, softWrap: false),
+                                        ),
+                                        ButtonSegment(
+                                          value: 2,
+                                          label: Text('缩进 2 字',
+                                              maxLines: 1, softWrap: false),
+                                        ),
+                                        ButtonSegment(
+                                          value: 4,
+                                          label: Text('缩进 4 字',
+                                              maxLines: 1, softWrap: false),
+                                        ),
+                                      ],
+                                      selected: {s.paragraphIndent},
+                                      onSelectionChanged: (val) {
+                                        widget.appState.updateReaderSettings(
+                                          s.copyWith(
+                                              paragraphIndent: val.first),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  SwitchListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    title: const Text('文字两端对齐'),
+                                    value: s.justifyText,
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(justifyText: v)),
+                                  ),
+                                ],
+                              ),
+
+                              // Sub-tab 1: Independent Top/Bottom/Left/Right Margins
+                              ListView(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                                children: [
+                                  const Text(
+                                    '正文边距',
+                                    style:
+                                        TextStyle(fontWeight: FontWeight.bold),
+                                  ),
+                                  _sliderSetting(
+                                    label: '上边距',
+                                    value: s.paddingTop.clamp(0.0, 60.0),
+                                    min: 0,
+                                    max: 60,
+                                    divisions: 60,
+                                    display: '${s.paddingTop.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(paddingTop: v)),
+                                  ),
+                                  _sliderSetting(
+                                    label: '下边距',
+                                    value: s.paddingBottom.clamp(0.0, 60.0),
+                                    min: 0,
+                                    max: 60,
+                                    divisions: 60,
+                                    display: '${s.paddingBottom.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(paddingBottom: v)),
+                                  ),
+                                  _sliderSetting(
+                                    label: '左边距',
+                                    value: s.paddingLeft.clamp(0.0, 60.0),
+                                    min: 0,
+                                    max: 60,
+                                    divisions: 60,
+                                    display: '${s.paddingLeft.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(paddingLeft: v)),
+                                  ),
+                                  _sliderSetting(
+                                    label: '右边距',
+                                    value: s.paddingRight.clamp(0.0, 60.0),
+                                    min: 0,
+                                    max: 60,
+                                    divisions: 60,
+                                    display: '${s.paddingRight.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(paddingRight: v)),
+                                  ),
+                                  const Divider(height: 18),
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      const Text(
+                                        '页眉边距',
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold),
+                                      ),
+                                      TextButton(
+                                        onPressed: () {
+                                          widget.appState.updateReaderSettings(
+                                            s.copyWith(
+                                              headerPaddingLeft: s.paddingLeft,
+                                              headerPaddingRight:
+                                                  s.paddingRight,
+                                              footerPaddingLeft: s.paddingLeft,
+                                              footerPaddingRight:
+                                                  s.paddingRight,
+                                            ),
+                                          );
+                                        },
+                                        child: const Text(
+                                          '左右对齐正文',
+                                          style: TextStyle(fontSize: 12),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  _sliderSetting(
+                                    label: '上边距',
+                                    value:
+                                        s.headerPaddingTop.clamp(0.0, 48.0),
+                                    min: 0,
+                                    max: 48,
+                                    divisions: 48,
+                                    display: '${s.headerPaddingTop.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(headerPaddingTop: v)),
+                                  ),
+                                  _sliderSetting(
+                                    label: '下边距',
+                                    value:
+                                        s.headerPaddingBottom.clamp(0.0, 32.0),
+                                    min: 0,
+                                    max: 32,
+                                    divisions: 32,
+                                    display:
+                                        '${s.headerPaddingBottom.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(s.copyWith(
+                                            headerPaddingBottom: v)),
+                                  ),
+                                  _sliderSetting(
+                                    label: '左边距',
+                                    value:
+                                        s.headerPaddingLeft.clamp(0.0, 60.0),
+                                    min: 0,
+                                    max: 60,
+                                    divisions: 60,
+                                    display: '${s.headerPaddingLeft.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(headerPaddingLeft: v)),
+                                  ),
+                                  _sliderSetting(
+                                    label: '右边距',
+                                    value:
+                                        s.headerPaddingRight.clamp(0.0, 60.0),
+                                    min: 0,
+                                    max: 60,
+                                    divisions: 60,
+                                    display: '${s.headerPaddingRight.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(headerPaddingRight: v)),
+                                  ),
+                                  const Divider(height: 18),
+                                  const Text(
+                                    '页脚边距',
+                                    style:
+                                        TextStyle(fontWeight: FontWeight.bold),
+                                  ),
+                                  _sliderSetting(
+                                    label: '上边距',
+                                    value:
+                                        s.footerPaddingTop.clamp(0.0, 32.0),
+                                    min: 0,
+                                    max: 32,
+                                    divisions: 32,
+                                    display: '${s.footerPaddingTop.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(footerPaddingTop: v)),
+                                  ),
+                                  _sliderSetting(
+                                    label: '下边距',
+                                    value:
+                                        s.footerPaddingBottom.clamp(0.0, 48.0),
+                                    min: 0,
+                                    max: 48,
+                                    divisions: 48,
+                                    display:
+                                        '${s.footerPaddingBottom.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(s.copyWith(
+                                            footerPaddingBottom: v)),
+                                  ),
+                                  _sliderSetting(
+                                    label: '左边距',
+                                    value:
+                                        s.footerPaddingLeft.clamp(0.0, 60.0),
+                                    min: 0,
+                                    max: 60,
+                                    divisions: 60,
+                                    display: '${s.footerPaddingLeft.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(footerPaddingLeft: v)),
+                                  ),
+                                  _sliderSetting(
+                                    label: '右边距',
+                                    value:
+                                        s.footerPaddingRight.clamp(0.0, 60.0),
+                                    min: 0,
+                                    max: 60,
+                                    divisions: 60,
+                                    display: '${s.footerPaddingRight.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(footerPaddingRight: v)),
+                                  ),
+                                ],
+                              ),
+
+                              // Sub-tab 2: Header & Footer Display Options
+                              ListView(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                                children: [
+                                  SwitchListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    title: const Text(
+                                      '显示顶部页眉',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                    value: s.showHeader,
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(showHeader: v)),
+                                  ),
+                                  if (s.showHeader) ...[
+                                    _headerFooterSlotRow(
+                                      label: '页眉左侧',
+                                      value: s.headerLeft,
+                                      onChanged: (v) => widget.appState
+                                          .updateReaderSettings(
+                                              s.copyWith(headerLeft: v)),
+                                    ),
+                                    _headerFooterSlotRow(
+                                      label: '页眉居中',
+                                      value: s.headerCenter,
+                                      onChanged: (v) => widget.appState
+                                          .updateReaderSettings(
+                                              s.copyWith(headerCenter: v)),
+                                    ),
+                                    _headerFooterSlotRow(
+                                      label: '页眉右侧',
+                                      value: s.headerRight,
+                                      onChanged: (v) => widget.appState
+                                          .updateReaderSettings(
+                                              s.copyWith(headerRight: v)),
+                                    ),
+                                  ],
+                                  const Divider(height: 18),
+                                  SwitchListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    title: const Text(
+                                      '显示底部页脚',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                    value: s.showFooter,
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(
+                                            s.copyWith(showFooter: v)),
+                                  ),
+                                  if (s.showFooter) ...[
+                                    _headerFooterSlotRow(
+                                      label: '页脚左侧',
+                                      value: s.footerLeft,
+                                      onChanged: (v) => widget.appState
+                                          .updateReaderSettings(
+                                              s.copyWith(footerLeft: v)),
+                                    ),
+                                    _headerFooterSlotRow(
+                                      label: '页脚居中',
+                                      value: s.footerCenter,
+                                      onChanged: (v) => widget.appState
+                                          .updateReaderSettings(
+                                              s.copyWith(footerCenter: v)),
+                                    ),
+                                    _headerFooterSlotRow(
+                                      label: '页脚右侧',
+                                      value: s.footerRight,
+                                      onChanged: (v) => widget.appState
+                                          .updateReaderSettings(
+                                              s.copyWith(footerRight: v)),
+                                    ),
+                                  ],
+                                  const Divider(height: 18),
+                                  _sliderSetting(
+                                    label: '字号',
+                                    value: s.headerFooterFontSize
+                                        .clamp(9.0, 18.0),
+                                    min: 9,
+                                    max: 18,
+                                    divisions: 9,
+                                    display:
+                                        '${s.headerFooterFontSize.round()}',
+                                    onChanged: (v) => widget.appState
+                                        .updateReaderSettings(s.copyWith(
+                                            headerFooterFontSize: v)),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _showReaderSettingsSheet({int initialTab = 0}) {
     showModalBottomSheet(
       context: context,
@@ -1096,13 +1739,12 @@ class _ReaderPageState extends State<ReaderPage> {
       showDragHandle: true,
       builder: (ctx) {
         return DefaultTabController(
-          length: 3,
-          initialIndex: initialTab,
+          length: 2,
+          initialIndex: initialTab.clamp(0, 1),
           child: AnimatedBuilder(
             animation: widget.appState,
             builder: (_, __) {
               final s = widget.appState.readerSettings;
-              final customFonts = widget.appState.customFonts;
               final isNight = s.preset.isDark;
               final cs = Theme.of(ctx).colorScheme;
 
@@ -1113,7 +1755,6 @@ class _ReaderPageState extends State<ReaderPage> {
                     const TabBar(
                       tabs: [
                         Tab(text: '背景与主题'),
-                        Tab(text: '排版与字体'),
                         Tab(text: '翻页与点击'),
                       ],
                     ),
@@ -1215,231 +1856,7 @@ class _ReaderPageState extends State<ReaderPage> {
                             ],
                           ),
 
-                          // Tab 1: Typography & Fonts
-                          ListView(
-                            padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-                            children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  const Text(
-                                    '阅读字体',
-                                    style:
-                                        TextStyle(fontWeight: FontWeight.bold),
-                                  ),
-                                  Row(
-                                    children: [
-                                      TextButton.icon(
-                                        onPressed: _importLocalFont,
-                                        icon: const Icon(
-                                          Icons.folder_open_rounded,
-                                          size: 16,
-                                        ),
-                                        label: const Text('本地字体'),
-                                      ),
-                                      TextButton.icon(
-                                        onPressed: _showUrlFontDialog,
-                                        icon: const Icon(
-                                          Icons.link_rounded,
-                                          size: 16,
-                                        ),
-                                        label: const Text('网络字体'),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  _fontChip('系统默认', '', s),
-                                  _fontChip('衬线体', 'serif', s),
-                                  _fontChip('无衬线', 'sans-serif', s),
-                                  _fontChip('等宽体', 'monospace', s),
-                                  ...customFonts.map((f) {
-                                    return InputChip(
-                                      label: Text(f.displayName),
-                                      selected: s.fontFamily == f.familyName,
-                                      onSelected: (_) {
-                                        widget.appState.updateReaderSettings(
-                                          s.copyWith(fontFamily: f.familyName),
-                                        );
-                                      },
-                                      onDeleted: () {
-                                        widget.appState.removeCustomFont(f);
-                                      },
-                                    );
-                                  }),
-                                ],
-                              ),
-                              const SizedBox(height: 14),
-                              _sliderSetting(
-                                label: '字号',
-                                value: s.fontSize,
-                                min: 12,
-                                max: 36,
-                                divisions: 24,
-                                display: '${s.fontSize.round()}',
-                                onChanged: (v) => widget.appState
-                                    .updateReaderSettings(
-                                        s.copyWith(fontSize: v)),
-                              ),
-                              const SizedBox(height: 8),
-                              const Text(
-                                '字重 / 加粗',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              const SizedBox(height: 8),
-                              SizedBox(
-                                width: double.infinity,
-                                child: SegmentedButton<int>(
-                                  showSelectedIcon: false,
-                                  style: const ButtonStyle(
-                                    visualDensity: VisualDensity.compact,
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  segments: const [
-                                    ButtonSegment(
-                                      value: 0,
-                                      label: Text('偏细',
-                                          maxLines: 1, softWrap: false),
-                                    ),
-                                    ButtonSegment(
-                                      value: 1,
-                                      label: Text('常规',
-                                          maxLines: 1, softWrap: false),
-                                    ),
-                                    ButtonSegment(
-                                      value: 2,
-                                      label: Text('中粗',
-                                          maxLines: 1, softWrap: false),
-                                    ),
-                                    ButtonSegment(
-                                      value: 3,
-                                      label: Text('加粗',
-                                          maxLines: 1, softWrap: false),
-                                    ),
-                                  ],
-                                  selected: {s.fontWeightIndex},
-                                  onSelectionChanged: (val) {
-                                    widget.appState.updateReaderSettings(
-                                      s.copyWith(fontWeightIndex: val.first),
-                                    );
-                                  },
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              _sliderSetting(
-                                label: '行距',
-                                value: s.lineHeight,
-                                min: 1.1,
-                                max: 2.8,
-                                divisions: 17,
-                                display: s.lineHeight.toStringAsFixed(1),
-                                onChanged: (v) => widget.appState
-                                    .updateReaderSettings(
-                                        s.copyWith(lineHeight: v)),
-                              ),
-                              _sliderSetting(
-                                label: '字距',
-                                value: s.letterSpacing,
-                                min: -0.5,
-                                max: 4.0,
-                                divisions: 18,
-                                display: s.letterSpacing.toStringAsFixed(1),
-                                onChanged: (v) => widget.appState
-                                    .updateReaderSettings(
-                                        s.copyWith(letterSpacing: v)),
-                              ),
-                              _sliderSetting(
-                                label: '段距',
-                                value: s.paragraphSpacing,
-                                min: 0,
-                                max: 40,
-                                divisions: 40,
-                                display: '${s.paragraphSpacing.round()}',
-                                onChanged: (v) => widget.appState
-                                    .updateReaderSettings(
-                                        s.copyWith(paragraphSpacing: v)),
-                              ),
-                              _sliderSetting(
-                                label: '左右距',
-                                value: s.horizontalPadding,
-                                min: 8,
-                                max: 40,
-                                divisions: 32,
-                                display: '${s.horizontalPadding.round()}',
-                                onChanged: (v) => widget.appState
-                                    .updateReaderSettings(
-                                        s.copyWith(horizontalPadding: v)),
-                              ),
-                              _sliderSetting(
-                                label: '上下距',
-                                value: s.verticalPadding,
-                                min: 4,
-                                max: 40,
-                                divisions: 36,
-                                display: '${s.verticalPadding.round()}',
-                                onChanged: (v) => widget.appState
-                                    .updateReaderSettings(
-                                        s.copyWith(verticalPadding: v)),
-                              ),
-                              const SizedBox(height: 8),
-                              const Text(
-                                '段首缩进',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              const SizedBox(height: 8),
-                              SizedBox(
-                                width: double.infinity,
-                                child: SegmentedButton<int>(
-                                  showSelectedIcon: false,
-                                  style: const ButtonStyle(
-                                    visualDensity: VisualDensity.compact,
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  segments: const [
-                                    ButtonSegment(
-                                      value: 0,
-                                      label: Text('无缩进',
-                                          maxLines: 1, softWrap: false),
-                                    ),
-                                    ButtonSegment(
-                                      value: 2,
-                                      label: Text('缩进 2 字',
-                                          maxLines: 1, softWrap: false),
-                                    ),
-                                    ButtonSegment(
-                                      value: 4,
-                                      label: Text('缩进 4 字',
-                                          maxLines: 1, softWrap: false),
-                                    ),
-                                  ],
-                                  selected: {s.paragraphIndent},
-                                  onSelectionChanged: (val) {
-                                    widget.appState.updateReaderSettings(
-                                      s.copyWith(paragraphIndent: val.first),
-                                    );
-                                  },
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('文字两端对齐'),
-                                value: s.justifyText,
-                                onChanged: (v) => widget.appState
-                                    .updateReaderSettings(
-                                        s.copyWith(justifyText: v)),
-                              ),
-                            ],
-                          ),
-
-                          // Tab 2: Page turn, 3x3 Tap Zone Grid & Display
+                          // Tab 1: Page turn & 3x3 Tap Zone Grid
                           ListView(
                             padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
                             children: [
@@ -1567,32 +1984,6 @@ class _ReaderPageState extends State<ReaderPage> {
                                     ),
                                   );
                                 },
-                              ),
-                              const SizedBox(height: 16),
-                              const Divider(),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('显示顶部页眉（章节标题）'),
-                                value: s.showHeader,
-                                onChanged: (v) => widget.appState
-                                    .updateReaderSettings(
-                                        s.copyWith(showHeader: v)),
-                              ),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('显示底部页脚（进度与页码）'),
-                                value: s.showFooter,
-                                onChanged: (v) => widget.appState
-                                    .updateReaderSettings(
-                                        s.copyWith(showFooter: v)),
-                              ),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('页脚显示当前时间'),
-                                value: s.showTime,
-                                onChanged: (v) => widget.appState
-                                    .updateReaderSettings(
-                                        s.copyWith(showTime: v)),
                               ),
                             ],
                           ),
@@ -2397,10 +2788,10 @@ class _ReaderPageState extends State<ReaderPage> {
         child: SingleChildScrollView(
           controller: _scrollController,
           padding: EdgeInsets.fromLTRB(
-            settings.horizontalPadding,
-            settings.verticalPadding + 8,
-            settings.horizontalPadding,
-            40,
+            settings.paddingLeft,
+            settings.paddingTop + 8,
+            settings.paddingRight,
+            settings.paddingBottom + 28,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2465,29 +2856,18 @@ class _ReaderPageState extends State<ReaderPage> {
           child: Column(
             children: [
               if (settings.showHeader)
-                Padding(
+                _buildHeaderFooterBar(
+                  left: settings.headerLeft,
+                  center: settings.headerCenter,
+                  right: settings.headerRight,
                   padding: EdgeInsets.fromLTRB(
-                    settings.horizontalPadding,
-                    6,
-                    settings.horizontalPadding,
-                    2,
+                    settings.headerPaddingLeft,
+                    settings.headerPaddingTop,
+                    settings.headerPaddingRight,
+                    settings.headerPaddingBottom,
                   ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _currentChapterTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textScaler: TextScaler.noScaling,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: preset.secondaryText,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                  settings: settings,
+                  preset: preset,
                 ),
               Expanded(
                 child: LayoutBuilder(
@@ -2508,9 +2888,11 @@ class _ReaderPageState extends State<ReaderPage> {
                       itemBuilder: (_, idx) {
                         final blocks = _pages[idx];
                         return Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: settings.horizontalPadding,
-                            vertical: settings.verticalPadding,
+                          padding: EdgeInsets.fromLTRB(
+                            settings.paddingLeft,
+                            settings.paddingTop,
+                            settings.paddingRight,
+                            settings.paddingBottom,
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2527,56 +2909,110 @@ class _ReaderPageState extends State<ReaderPage> {
                 ),
               ),
               if (settings.showFooter)
-                Padding(
+                _buildHeaderFooterBar(
+                  left: settings.footerLeft,
+                  center: settings.footerCenter,
+                  right: settings.footerRight,
                   padding: EdgeInsets.fromLTRB(
-                    settings.horizontalPadding,
-                    2,
-                    settings.horizontalPadding,
-                    8,
+                    settings.footerPaddingLeft,
+                    settings.footerPaddingTop,
+                    settings.footerPaddingRight,
+                    settings.footerPaddingBottom,
                   ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        _chapters.isEmpty
-                            ? ''
-                            : '${_chapterIndex + 1}/${_chapters.length} 章 · ${(((_chapterIndex + 1) / _chapters.length) * 100).toStringAsFixed(1)}%',
-                        textScaler: TextScaler.noScaling,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: preset.secondaryText,
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          if (settings.showTime) ...[
-                            Text(
-                              _currentTimeString(),
-                              textScaler: TextScaler.noScaling,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: preset.secondaryText,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                          ],
-                          Text(
-                            '${_pageIndex + 1}/${_pages.length}',
-                            textScaler: TextScaler.noScaling,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: preset.secondaryText,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                  settings: settings,
+                  preset: preset,
                 ),
             ],
           ),
         );
       },
+    );
+  }
+
+  String _headerFooterText(HeaderFooterItem item) {
+    switch (item) {
+      case HeaderFooterItem.none:
+        return '';
+      case HeaderFooterItem.bookTitle:
+        return _book.name;
+      case HeaderFooterItem.chapterTitle:
+        return _currentChapterTitle;
+      case HeaderFooterItem.chapterProgress:
+        return _chapters.isEmpty
+            ? ''
+            : '${_chapterIndex + 1}/${_chapters.length} 章';
+      case HeaderFooterItem.bookPercent:
+        return _chapters.isEmpty
+            ? ''
+            : '${(((_chapterIndex + 1) / _chapters.length) * 100).toStringAsFixed(1)}%';
+      case HeaderFooterItem.pageNumber:
+        return '${_pageIndex + 1}/${_pages.isEmpty ? 1 : _pages.length}';
+      case HeaderFooterItem.time:
+        return _currentTimeString();
+      case HeaderFooterItem.chapterAndPercent:
+        return _chapters.isEmpty
+            ? ''
+            : '${_chapterIndex + 1}/${_chapters.length} 章 · ${(((_chapterIndex + 1) / _chapters.length) * 100).toStringAsFixed(1)}%';
+    }
+  }
+
+  Widget _buildHeaderFooterBar({
+    required HeaderFooterItem left,
+    required HeaderFooterItem center,
+    required HeaderFooterItem right,
+    required EdgeInsets padding,
+    required ReaderSettings settings,
+    required ReaderThemePreset preset,
+  }) {
+    final leftText = _headerFooterText(left);
+    final centerText = _headerFooterText(center);
+    final rightText = _headerFooterText(right);
+    if (leftText.isEmpty && centerText.isEmpty && rightText.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final style = TextStyle(
+      fontSize: settings.headerFooterFontSize,
+      color: preset.secondaryText,
+    );
+    return Padding(
+      padding: padding,
+      child: Row(
+        children: [
+          if (leftText.isNotEmpty || centerText.isNotEmpty)
+            Expanded(
+              child: Text(
+                leftText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textScaler: TextScaler.noScaling,
+                style: style,
+              ),
+            ),
+          if (centerText.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Text(
+                centerText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                textScaler: TextScaler.noScaling,
+                style: style,
+              ),
+            ),
+          if (rightText.isNotEmpty || centerText.isNotEmpty)
+            Expanded(
+              child: Text(
+                rightText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
+                textScaler: TextScaler.noScaling,
+                style: style,
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -2733,12 +3169,12 @@ class _ReaderPageState extends State<ReaderPage> {
                     _BottomMenuButton(
                       icon: Icons.text_fields_rounded,
                       label: '排版/字体',
-                      onTap: () => _showReaderSettingsSheet(initialTab: 1),
+                      onTap: _showTypographyFloatingWindow,
                     ),
                     _BottomMenuButton(
                       icon: Icons.touch_app_outlined,
                       label: '翻页/点击',
-                      onTap: () => _showReaderSettingsSheet(initialTab: 2),
+                      onTap: () => _showReaderSettingsSheet(initialTab: 1),
                     ),
                   ],
                 ),
