@@ -1,0 +1,61 @@
+name: Build TiebaPure (iOS 未签名 IPA)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'TiebaPure/**'
+      - '.github/workflows/build-tiebapure.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    name: Build TiebaPure iOS Unsigned IPA
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+
+      - name: Ensure XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        working-directory: TiebaPure
+        run: |
+          xcodegen generate --spec project.yml
+
+      - name: Build & Package Unsigned IPA
+        working-directory: TiebaPure
+        run: |
+          sed -i '' 's/\r$//' scripts/package-unsigned-ipa.sh
+          chmod +x scripts/package-unsigned-ipa.sh
+          TIEBAPURE_SKIP_XCODEGEN_CHECK=1 bash scripts/package-unsigned-ipa.sh
+          cp build/TiebaPure-unsigned.ipa "$GITHUB_WORKSPACE/tiebapure-ios-unsigned.ipa"
+
+      - name: Upload iOS Unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiebapure-ios-unsigned-ipa
+          path: tiebapure-ios-unsigned.ipa
+          retention-days: 14

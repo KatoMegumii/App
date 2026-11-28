@@ -16,7 +16,14 @@
   * 离线章节缓存 & 电子书导出（支持导出 **Kindle 原生 `.mobi`**、标准 **`.epub`** 与 **`.txt`**）
   * 「我的」首页内置近 16 周 GitHub 风格阅读热力图与阅读时长统计
 
+### 2. [TiebaPure](./TiebaPure)
+* **来源**：基于开源项目 [infinityf4p/TiebaPure-iOS](https://github.com/infinityf4p/TiebaPure-iOS)（SwiftUI 原生 iOS 贴吧客户端）自用定制
+* **定制改动**：
+  * 替换应用图标（浅色 + 深色模式）为安卓 TiebaLite 新图标风格
+  * 首页与进吧浏览帖子页右下角新增悬浮一键刷新按钮（点击回到顶部并刷新）
+
 ## 打包说明
-* **Android APK**：Windows 本地运行 `build-apk.ps1`（约 35 秒出包），或在 GitHub Actions 手动选择 `android` / `both`。
-* **iOS 未签名 IPA**：推送代码到 `main` 自动触发云端 macOS 编译，在 Actions 页面底部下载 `qingread-ios-unsigned-ipa` 解压后用 LCSign 签名安装。
-* **Windows 单文件便携版 EXE**：独立工作流 `Build 轻阅读 (Windows 便携版)`（仅手动触发，不随 push 运行），在 Actions 手动点击 Run workflow 后下载 `qingread-windows-portable` 解压即可双击运行。
+* **Android APK（轻阅读）**：Windows 本地运行 `build-apk.ps1`（约 35 秒出包），或在 GitHub Actions 手动选择 `android` / `both`。
+* **iOS 未签名 IPA（轻阅读）**：推送 `轻阅读/**` 到 `main` 自动触发云端 macOS 编译，在 Actions 页面下载 `qingread-ios-unsigned-ipa`。
+* **iOS 未签名 IPA（TiebaPure）**：推送 `TiebaPure/**` 到 `main` 或手动运行 `Build TiebaPure (iOS 未签名 IPA)`，在 Actions 页面下载 `tiebapure-ios-unsigned-ipa`，解压后用个人证书 + LCSign 签名安装。
+* **Windows 单文件便携版 EXE（轻阅读）**：独立工作流 `Build 轻阅读 (Windows 便携版)`（仅手动触发，不随 push 运行），在 Actions 手动点击 Run workflow 后下载 `qingread-windows-portable` 解压即可双击运行。
