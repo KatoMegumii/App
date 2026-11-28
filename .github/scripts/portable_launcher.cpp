@@ -4,6 +4,7 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#include "build_hash.h"
 
 #ifndef BUILD_HASH
 #define BUILD_HASH L"dev"

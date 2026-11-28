@@ -1,0 +1,138 @@
+name: Build 轻阅读 (Windows 便携版)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    name: Build Windows Single-File Portable EXE
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Prepare Flutter Windows project
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $buildDir = "C:\qingread_build"
+          if (Test-Path $buildDir) { Remove-Item -Recurse -Force $buildDir }
+          New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
+          Copy-Item -Path "轻阅读\*" -Destination $buildDir -Recurse -Force
+
+          Set-Location $buildDir
+          flutter create --platforms=windows --org com.katomegumii --project-name qingread .
+          if (Test-Path "test") { Remove-Item -Recurse -Force "test" }
+
+          # Generate multi-resolution app_icon.ico from assets/icon/app_icon.png
+          python -m pip install --quiet pillow
+          python -c "from PIL import Image; img = Image.open('assets/icon/app_icon.png').convert('RGBA'); img.save('windows/runner/resources/app_icon.ico', format='ICO', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+
+          # Set window title to 轻阅读 (escaped UTF-16 literal)
+          $mainCpp = "windows\runner\main.cpp"
+          $content = Get-Content -Path $mainCpp -Raw -Encoding UTF8
+          $content = $content.Replace('L"qingread"', 'L"\u8F7B\u9605\u8BFB"')
+          Set-Content -Path $mainCpp -Value $content -Encoding UTF8
+
+      - name: Analyze & Build Windows Release
+        shell: pwsh
+        working-directory: C:\qingread_build
+        run: |
+          $ErrorActionPreference = "Stop"
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter build windows --release
+
+      - name: Package Single-File Portable EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $buildDir = "C:\qingread_build"
+          $releaseDir = "$buildDir\build\windows\x64\runner\Release"
+          if (!(Test-Path $releaseDir)) {
+            $releaseDir = "$buildDir\build\windows\runner\Release"
+          }
+          if (!(Test-Path "$releaseDir\qingread.exe")) {
+            throw "qingread.exe not found in $releaseDir"
+          }
+
+          $packDir = "C:\qingread_portable"
+          if (Test-Path $packDir) { Remove-Item -Recurse -Force $packDir }
+          New-Item -ItemType Directory -Force -Path $packDir | Out-Null
+
+          # Bundle MSVC runtime DLLs so the portable EXE runs even on fresh Windows PCs
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) {
+            $vsPath = & $vswhere -latest -property installationPath
+          }
+          Write-Host "Using Visual Studio at: $vsPath"
+
+          if (Test-Path "$vsPath\VC\Redist\MSVC") {
+            $redistDirs = Get-ChildItem -Path "$vsPath\VC\Redist\MSVC" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+            foreach ($rd in $redistDirs) {
+              $crtDir = Join-Path $rd.FullName "x64\Microsoft.VC143.CRT"
+              if (!(Test-Path $crtDir)) {
+                $crtDir = Join-Path $rd.FullName "x64\Microsoft.VC142.CRT"
+              }
+              if (Test-Path $crtDir) {
+                foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+                  $srcDll = Join-Path $crtDir $dll
+                  if (Test-Path $srcDll) {
+                    Copy-Item -Path $srcDll -Destination $releaseDir -Force
+                  }
+                }
+                break
+              }
+            }
+          }
+
+          # Compress Release directory into payload.zip
+          $payloadZip = "$packDir\payload.zip"
+          python -c "import os, zipfile; root = r'$releaseDir'; zf = zipfile.ZipFile(r'$payloadZip', 'w', zipfile.ZIP_DEFLATED, compresslevel=9); [zf.write(os.path.join(dp, fn), os.path.relpath(os.path.join(dp, fn), root)) for dp, _, fns in os.walk(root) for fn in fns]; zf.close()"
+
+          $hash = (Get-FileHash -Path $payloadZip -Algorithm SHA256).Hash.Substring(0, 12).ToLower()
+          Write-Host "Payload SHA256 prefix: $hash"
+
+          Copy-Item -Path "$buildDir\windows\runner\resources\app_icon.ico" -Destination "$packDir\app_icon.ico" -Force
+          Copy-Item -Path ".github\scripts\portable_launcher.cpp" -Destination "$packDir\portable_launcher.cpp" -Force
+
+          Set-Content -Path "$packDir\build_hash.h" -Value "#pragma once`r`n#define BUILD_HASH L`"$hash`"" -Encoding ASCII
+
+          $rcContent = @"
+          101 ICON "app_icon.ico"
+          102 RCDATA "payload.zip"
+          "@
+          Set-Content -Path "$packDir\portable_launcher.rc" -Value $rcContent -Encoding ASCII
+
+          $outExe = "$env:GITHUB_WORKSPACE\qingread-windows-portable.exe"
+          $cmdScript = @"
+          @echo off
+          call "$vsPath\Common7\Tools\VsDevCmd.bat" -arch=amd64 -no_logo
+          if errorlevel 1 exit /b 1
+          cd /d "$packDir"
+          rc.exe /nologo /fo portable_launcher.res portable_launcher.rc
+          if errorlevel 1 exit /b 1
+          cl.exe /nologo /O2 /MT /std:c++17 /EHsc /DUNICODE /D_UNICODE portable_launcher.cpp portable_launcher.res /Fe:"$outExe" /link /SUBSYSTEM:WINDOWS user32.lib shell32.lib
+          if errorlevel 1 exit /b 1
+          "@
+          Set-Content -Path "$packDir\build_launcher.cmd" -Value $cmdScript -Encoding ASCII
+          cmd.exe /c "$packDir\build_launcher.cmd"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile portable launcher" }
+
+          $sizeMB = [math]::Round((Get-Item $outExe).Length / 1MB, 2)
+          Write-Host "Built single-file portable EXE: $outExe ($sizeMB MB)"
+
+      - name: Upload Windows Portable EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: qingread-windows-portable
+          path: qingread-windows-portable.exe
+          retention-days: 14

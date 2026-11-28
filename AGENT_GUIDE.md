@@ -10,7 +10,7 @@
 * **测试设备**：
   * **Android 手机**：直接安装本地编译的 `qingread-android.apk`。
   * **iPhone**：通过 GitHub Actions 云端 `macos-latest` 编译未签名 `.ipa`（`qingread-ios-unsigned.ipa`），用户用 **LCSign + 个人 `.p12`/`.mobileprovision`** 自签安装。
-  * **Windows 电脑**：本机未安装 Visual Studio C++ 工具链，通过 GitHub Actions 云端 `windows-latest` 编译并封装为单文件便携版 `qingread-windows-portable.exe`（内置应用图标与 VC++ 运行库，首次运行自动解压到 `%LOCALAPPDATA%\QingReadPortable\<hash>`，后续秒开）。
+  * **Windows 电脑（仅「轻阅读」按需手动打包）**：本机未安装 Visual Studio C++ 工具链，使用独立工作流 `.github/workflows/build-qingread-windows.yml`（**仅 `workflow_dispatch` 手动触发**，不随 `push` 自动运行）在云端 `windows-latest` 封装为单文件便携版 `qingread-windows-portable.exe`。**后续新开发的 App 默认不需要 Windows 端**，除非用户明确要求。
   * **Kindle Oasis 2 (KO2)**：不支持直装 EPUB，需导出原生 **`.mobi`**（带 `EBOK`、UTF-8 中文、封面与可点击目录）通过 USB 拷入 `documents`。
 * **高效迭代闭环（务必遵守）**：
   1. 改功能 / 修 Bug ➔ **先在 Windows 本地运行 `build-apk.ps1`（约 35 秒出 APK）** 给用户装安卓机实测；
@@ -38,7 +38,7 @@
    * Android：`AndroidManifest.xml` 注入 `INTERNET` 权限、`android:usesCleartextTraffic="true"`、`android:label="轻阅读"`。
    * iOS：`Info.plist` 注入 `CFBundleDisplayName="轻阅读"`、`NSAppTransportSecurity`（`NSAllowsArbitraryLoads=true` + `NSAllowsLocalNetworking=true`）。
 4. **`file_picker` Android SDK 36 兼容补丁**：`file_picker: ^8.1.7`（`8.3.7`）默认按 android-34 编译，需在 `android/build.gradle.kts` 的 `evaluationDependsOn(":app")` 之前插入 `subprojects { afterEvaluate { ... setCompileSdk(36) ... } }`。（注意：不要贸然升级到 `file_picker` v12/v13，因为 v12+ 破坏性移除了 `FilePickerResult` 和 `withData` 参数。）
-5. **CI 触发策略**：`.github/workflows/build-qingread.yml` 在 `push` 到 `轻阅读/**` 时**自动编译 iOS `.ipa` 与 Windows 单文件便携版 `.exe`**；手动 `workflow_dispatch` 可选 `windows` / `ios` / `android` / `both` / `all`。
+5. **CI 触发策略**：`.github/workflows/build-qingread.yml` 在 `push` 到 `轻阅读/**` 时**默认只编 iOS `.ipa`**；手动 `workflow_dispatch` 可选 `ios` / `android` / `both`。Windows 便携版独立在 `.github/workflows/build-qingread-windows.yml` 中，**仅支持手动触发**。
 
 ---
 
