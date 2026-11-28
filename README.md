@@ -1,5 +1,7 @@
 # 我的自制 App 合集
 
+> 🤖 **AI 接手开发请先阅读**：[AGENT_GUIDE.md](./AGENT_GUIDE.md)（包含本地 Windows 构建环境、GitHub Actions 双端打包规则、NAS 3.4.1 后端接口与全部产品约定）。
+
 本仓库用于存放个人制作的跨平台 App（Windows 本地编译 Android APK，GitHub Actions 云端免费编译 iOS 未签名 `.ipa` 供自签安装）。
 
 ## 应用列表
