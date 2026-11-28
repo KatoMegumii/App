@@ -690,7 +690,7 @@ class ReadApiService {
     );
     final streamed = await _client
         .send(request)
-        .timeout(const Duration(seconds: 60));
+        .timeout(const Duration(seconds: 120));
     final response = await http.Response.fromStream(streamed);
     final data = _parseJsonResponse(response);
     var url = (data ?? '').toString().trim();
@@ -724,15 +724,13 @@ class ReadApiService {
     required String name,
     required String value,
   }) async {
-    final uri = _buildUri(baseUrl, '/setitem');
+    final uri = _buildUri(baseUrl, '/setitem', {
+      'accessToken': accessToken,
+    });
     final response = await _client
         .post(
           uri,
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8',
-          },
           body: {
-            'accessToken': accessToken,
             'name': name,
             'value': value,
           },

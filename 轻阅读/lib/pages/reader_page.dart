@@ -55,6 +55,7 @@ class _ReaderPageState extends State<ReaderPage> {
   PageController? _pageController;
   final ScrollController _scrollController = ScrollController();
   final FocusNode _keyboardFocusNode = FocusNode();
+  int _chapterLoadEpoch = 0;
 
   Size _lastBodySize = Size.zero;
   int _lastSettingsHash = 0;
@@ -239,6 +240,8 @@ class _ReaderPageState extends State<ReaderPage> {
       return;
     }
 
+    final epoch = ++_chapterLoadEpoch;
+
     setState(() {
       _chapterIndex = index;
       _loading = true;
@@ -253,6 +256,7 @@ class _ReaderPageState extends State<ReaderPage> {
       if (text == null && !forceRefresh) {
         final diskText = await widget.appState.offlineCache
             .loadChapterContent(_book.bookUrl, index);
+        if (!mounted || epoch != _chapterLoadEpoch) return;
         if (diskText != null && diskText.isNotEmpty) {
           text = diskText;
           _contentCache[index] = diskText;
@@ -269,12 +273,13 @@ class _ReaderPageState extends State<ReaderPage> {
           useReplaceRule: _useReplaceRule,
           forceRefresh: forceRefresh,
         );
+        if (!mounted || epoch != _chapterLoadEpoch) return;
         _contentCache[index] = text;
         await widget.appState.offlineCache
             .saveChapterContent(_book.bookUrl, index, text);
       }
 
-      if (!mounted) return;
+      if (!mounted || epoch != _chapterLoadEpoch) return;
       _rawText = text;
       _lastSettingsHash = 0;
       _pages = [];
@@ -305,7 +310,7 @@ class _ReaderPageState extends State<ReaderPage> {
       _syncProgressToNas();
       _prefetchChapter(index + 1);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _chapterLoadEpoch) return;
       setState(() {
         _loading = false;
         _error = '加载正文失败: $e';
@@ -314,8 +319,13 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   void _resetPageController(int initialPage) {
-    _pageController?.dispose();
+    final old = _pageController;
     _pageController = PageController(initialPage: initialPage);
+    if (old != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        old.dispose();
+      });
+    }
   }
 
   Future<void> _prefetchChapter(int index) async {
@@ -698,6 +708,7 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   void _nextPage() {
+    if (_loading) return;
     if (_showMenu) {
       _toggleMenu();
       return;
@@ -714,6 +725,7 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   void _prevPage() {
+    if (_loading) return;
     if (_showMenu) {
       _toggleMenu();
       return;
@@ -2984,6 +2996,7 @@ class _ReaderPageState extends State<ReaderPage> {
                     _pageController ??= PageController(initialPage: _pageIndex);
 
                     return PageView.builder(
+                      key: ValueKey('chapter_${_chapterIndex}_$_chapterLoadEpoch'),
                       controller: _pageController,
                       itemCount: _pages.length,
                       onPageChanged: (idx) {

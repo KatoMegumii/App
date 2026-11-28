@@ -504,22 +504,50 @@ class AppState extends ChangeNotifier {
     return '$base/$trimmed';
   }
 
-  Future<void> _pushFontsToCloud() async {
-    if (!server.isValid) return;
+  Future<int> _pushFontsToCloud({
+    Set<String> removedIds = const {},
+    bool throwOnError = false,
+  }) async {
+    if (!server.isValid) return 0;
     try {
+      // Merge with existing cloud fonts so a fresh device never wipes another device's fonts.
+      final mergedByKey = <String, Map<String, dynamic>>{};
+      try {
+        final existingRaw = await api.getItem(
+          baseUrl: server.baseUrl,
+          accessToken: server.accessToken,
+          name: _kCloudFontsItemName,
+        );
+        if (existingRaw != null && existingRaw.trim().isNotEmpty) {
+          final decoded = jsonDecode(existingRaw);
+          if (decoded is Map<String, dynamic> && decoded['fonts'] is List) {
+            for (final entry
+                in (decoded['fonts'] as List).whereType<Map<String, dynamic>>()) {
+              final id = (entry['id'] ?? '').toString();
+              final family = (entry['familyName'] ?? '').toString();
+              final remote = (entry['remoteUrl'] ?? '').toString();
+              if (id.isEmpty || family.isEmpty || remote.isEmpty) continue;
+              if (removedIds.contains(id)) continue;
+              mergedByKey[id] = Map<String, dynamic>.from(entry);
+            }
+          }
+        }
+      } catch (_) {}
+
+      for (final f in customFonts) {
+        if (f.remoteUrl.isEmpty || removedIds.contains(f.id)) continue;
+        mergedByKey[f.id] = {
+          'id': f.id,
+          'displayName': f.displayName,
+          'familyName': f.familyName,
+          'ext': f.filePath.toLowerCase().endsWith('.otf') ? 'otf' : 'ttf',
+          'remoteUrl': f.remoteUrl,
+        };
+      }
+
+      final mergedList = mergedByKey.values.toList();
       final payload = jsonEncode({
-        'fonts': customFonts
-            .where((f) => f.remoteUrl.isNotEmpty)
-            .map((f) => {
-                  'id': f.id,
-                  'displayName': f.displayName,
-                  'familyName': f.familyName,
-                  'ext': f.filePath.toLowerCase().endsWith('.otf')
-                      ? 'otf'
-                      : 'ttf',
-                  'remoteUrl': f.remoteUrl,
-                })
-            .toList(),
+        'fonts': mergedList,
         'activeFontFamily': readerSettings.fontFamily,
         'updatedAt': DateTime.now().millisecondsSinceEpoch,
       });
@@ -529,13 +557,19 @@ class AppState extends ChangeNotifier {
         name: _kCloudFontsItemName,
         value: payload,
       );
-    } catch (_) {}
+      return mergedList.length;
+    } catch (e) {
+      if (throwOnError) rethrow;
+      return 0;
+    }
   }
 
   Future<CustomFontItem> _ensureFontUploaded(CustomFontItem item) async {
     if (item.remoteUrl.isNotEmpty || !server.isValid) return item;
     final file = File(item.filePath);
-    if (!await file.exists()) return item;
+    if (!await file.exists()) {
+      throw Exception('本地字体文件不存在');
+    }
     final bytes = await file.readAsBytes();
     final ext = item.filePath.toLowerCase().endsWith('.otf') ? 'otf' : 'ttf';
     final remotePath = await api.uploadFontFile(
@@ -544,20 +578,26 @@ class AppState extends ChangeNotifier {
       fileName: '${item.familyName}.$ext',
       bytes: bytes,
     );
-    if (remotePath.isEmpty) return item;
+    if (remotePath.isEmpty) {
+      throw Exception('服务器未返回字体存储路径');
+    }
     return item.copyWith(remoteUrl: remotePath);
   }
 
   Future<String?> syncFontsWithCloud({
     bool applyRemoteActiveFont = false,
   }) async {
-    if (!server.isValid || syncingFonts) return null;
+    if (!server.isValid) return '请先登录 NAS 服务器';
+    if (syncingFonts) return null;
     syncingFonts = true;
     notifyListeners();
 
     int downloaded = 0;
     int uploaded = 0;
+    int cloudCount = 0;
     bool changed = false;
+    final errors = <String>[];
+    final cloudIds = <String>{};
 
     try {
       final raw = await api.getItem(
@@ -582,6 +622,7 @@ class AppState extends ChangeNotifier {
               if (id.isEmpty || familyName.isEmpty || remoteUrl.isEmpty) {
                 continue;
               }
+              cloudIds.add(id);
               final existingIdx = customFonts.indexWhere(
                 (f) => f.id == id || f.familyName == familyName,
               );
@@ -607,7 +648,9 @@ class AppState extends ChangeNotifier {
                   }
                   downloaded++;
                   changed = true;
-                } catch (_) {}
+                } catch (e) {
+                  errors.add('下载《$displayName》失败: $e');
+                }
               } else if (customFonts[existingIdx].remoteUrl.isEmpty) {
                 customFonts[existingIdx] =
                     customFonts[existingIdx].copyWith(remoteUrl: remoteUrl);
@@ -628,15 +671,23 @@ class AppState extends ChangeNotifier {
               uploaded++;
               changed = true;
             }
-          } catch (_) {}
+          } catch (e) {
+            errors.add('上传《${customFonts[i].displayName}》失败: $e');
+          }
         }
       }
 
       if (changed) {
         await _persistCustomFonts();
       }
-      if (uploaded > 0 || (raw == null && customFonts.isNotEmpty)) {
-        await _pushFontsToCloud();
+
+      final hasLocalNotInCloud = customFonts.any(
+        (f) => f.remoteUrl.isNotEmpty && !cloudIds.contains(f.id),
+      );
+      if (uploaded > 0 || hasLocalNotInCloud) {
+        cloudCount = await _pushFontsToCloud(throwOnError: true);
+      } else {
+        cloudCount = cloudIds.length;
       }
 
       if (applyRemoteActiveFont && cloudActiveFont.isNotEmpty) {
@@ -654,10 +705,13 @@ class AppState extends ChangeNotifier {
         }
       }
 
-      if (downloaded > 0 || uploaded > 0) {
-        return '云端字体同步完成（下载 $downloaded 个，上传 $uploaded 个）';
+      if (errors.isNotEmpty) {
+        return '同步有异常（下载 $downloaded / 上传 $uploaded）：${errors.first}';
       }
-      return '云端字体已是最新（共 ${customFonts.length} 个自定义字体）';
+      if (downloaded > 0 || uploaded > 0) {
+        return '云端字体同步完成（下载 $downloaded 个，上传 $uploaded 个，云端共 $cloudCount 个）';
+      }
+      return '云端字体已是最新（云端 $cloudCount 个，本地 ${customFonts.length} 个）';
     } catch (e) {
       return '字体同步失败: $e';
     } finally {
@@ -694,7 +748,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     await _persistCustomFonts();
     if (server.isValid) {
-      await _pushFontsToCloud();
+      await _pushFontsToCloud(removedIds: {item.id});
     }
   }
 
