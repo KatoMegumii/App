@@ -11,20 +11,20 @@ struct FloatingRefreshButton: View {
             ZStack {
                 if isRefreshing {
                     ProgressView()
-                        .controlSize(.small)
+                        .controlSize(.regular)
                 } else {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(TiebaPureTheme.ColorToken.primaryAccent)
                 }
             }
-            .frame(width: 46, height: 46)
+            .frame(width: 56, height: 56)
             .background(.ultraThinMaterial, in: Circle())
             .overlay {
                 Circle()
-                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
             }
-            .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 4)
+            .shadow(color: Color.black.opacity(0.16), radius: 10, x: 0, y: 4)
         }
         .buttonStyle(.plain)
         .disabled(isRefreshing)

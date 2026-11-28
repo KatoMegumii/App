@@ -309,7 +309,7 @@ private struct MainTabView: View {
     @available(iOS 18.0, *)
     private var modernTabView: some View {
         TabView(selection: tabSelection) {
-            Tab("首页", systemImage: "house", value: RootTab.home) {
+            Tab("首页", systemImage: selectedTab == .home ? "arrow.clockwise" : "house", value: RootTab.home) {
                 HomeView(account: account, refreshToken: homeRefreshToken)
             }
 
@@ -327,7 +327,7 @@ private struct MainTabView: View {
         TabView(selection: tabSelection) {
             HomeView(account: account, refreshToken: homeRefreshToken)
                 .tabItem {
-                    Label("首页", systemImage: "house")
+                    Label("首页", systemImage: selectedTab == .home ? "arrow.clockwise" : "house")
                 }
                 .tag(RootTab.home)
 

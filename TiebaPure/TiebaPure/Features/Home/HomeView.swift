@@ -95,18 +95,6 @@ struct HomeView: View {
                 }
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            FloatingRefreshButton(
-                isRefreshing: isLoading && didLoad,
-                accessibilityIdentifier: "home-floating-refresh-button",
-                accessibilityHint: "回到顶部并刷新首页推荐"
-            ) {
-                scrollToTopRequest &+= 1
-                programmaticRefreshToken &+= 1
-            }
-            .padding(.trailing, 18)
-            .padding(.bottom, 18)
-        }
         .navigationTitle("首页")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

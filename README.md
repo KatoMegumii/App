@@ -20,7 +20,7 @@
 * **来源**：基于开源项目 [infinityf4p/TiebaPure-iOS](https://github.com/infinityf4p/TiebaPure-iOS)（SwiftUI 原生 iOS 贴吧客户端）自用定制
 * **定制改动**：
   * 替换应用图标（浅色 + 深色模式）为安卓 TiebaLite 新图标风格
-  * 首页与进吧浏览帖子页右下角新增悬浮一键刷新按钮（点击回到顶部并刷新）
+  * 进吧浏览帖子页右下角新增大号悬浮一键刷新按钮（点击回到顶部并刷新）；首页刷新集成至底部「首页」Tab 按钮（在首页时图标切换为刷新，点击即可回顶并刷新）
 
 ## 打包说明
 * **Android APK（轻阅读）**：Windows 本地运行 `build-apk.ps1`（约 35 秒出包），或在 GitHub Actions 手动选择 `android` / `both`。
