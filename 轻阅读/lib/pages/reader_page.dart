@@ -128,8 +128,10 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  Future<void> _initReader() async {
-    if (widget.initialChapters != null && widget.initialChapters!.isNotEmpty) {
+  Future<void> _initReader({bool forceReloadChapters = false}) async {
+    if (!forceReloadChapters &&
+        widget.initialChapters != null &&
+        widget.initialChapters!.isNotEmpty) {
       _chapters = widget.initialChapters!;
       await _loadChapter(_chapterIndex, initialRatio: _book.durChapterPos);
       return;
@@ -1769,10 +1771,16 @@ class _ReaderPageState extends State<ReaderPage> {
                                       bookSourceUrl: item.origin,
                                     );
                                     if (mounted) {
+                                      final oldBookUrl = _book.bookUrl;
                                       _book = updated ?? item;
+                                      _chapters = [];
                                       _contentCache.clear();
+                                      await widget.appState.offlineCache
+                                          .clearBookCache(oldBookUrl);
                                       await widget.appState.refreshAll();
-                                      await _initReader();
+                                      await _initReader(
+                                        forceReloadChapters: true,
+                                      );
                                     }
                                   } catch (e) {
                                     if (mounted) {
@@ -2288,39 +2296,83 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Widget _buildReaderContent(ReaderSettings settings, ReaderThemePreset preset) {
     if (_loading) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularProgressIndicator(color: preset.secondaryText),
-            const SizedBox(height: 12),
-            Text(
-              '正在加载 $_currentChapterTitle',
-              style: TextStyle(color: preset.secondaryText, fontSize: 13),
-            ),
-          ],
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _toggleMenu,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(color: preset.secondaryText),
+              const SizedBox(height: 12),
+              Text(
+                '正在加载 $_currentChapterTitle',
+                style: TextStyle(color: preset.secondaryText, fontSize: 13),
+              ),
+            ],
+          ),
         ),
       );
     }
 
     if (_error != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                _error!,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: preset.text),
-              ),
-              const SizedBox(height: 16),
-              FilledButton.tonal(
-                onPressed: () => _loadChapter(_chapterIndex, forceRefresh: true),
-                child: const Text('重新加载'),
-              ),
-            ],
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _toggleMenu,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.error_outline_rounded,
+                  size: 42,
+                  color: preset.secondaryText,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: preset.text, fontSize: 15),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '点击屏幕空白处可呼出菜单，或直接换源',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: preset.secondaryText, fontSize: 12),
+                ),
+                const SizedBox(height: 20),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _showChangeSourceSheet,
+                      icon: const Icon(Icons.swap_horiz_rounded),
+                      label: const Text('一键换源'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () {
+                        if (_chapters.isEmpty) {
+                          _initReader(forceReloadChapters: true);
+                        } else {
+                          _loadChapter(_chapterIndex, forceRefresh: true);
+                        }
+                      },
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: const Text('重新加载'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.arrow_back_rounded),
+                      label: const Text('返回书架'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       );

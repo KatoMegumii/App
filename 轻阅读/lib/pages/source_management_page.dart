@@ -460,10 +460,11 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
                 ),
           floatingActionButton: _multiSelect
               ? null
-              : FloatingActionButton.extended(
+              : FloatingActionButton.small(
+                  shape: const CircleBorder(),
+                  tooltip: '新增书源',
                   onPressed: _showImportMenu,
-                  icon: const Icon(Icons.add_rounded),
-                  label: const Text('新增书源'),
+                  child: const Icon(Icons.add_rounded),
                 ),
           body: Column(
             children: [
