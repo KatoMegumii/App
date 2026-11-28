@@ -30,15 +30,18 @@ class FontManager {
   Future<CustomFontItem> importFromBytes({
     required Uint8List bytes,
     required String originalFileName,
+    String? fixedId,
+    String? fixedFamilyName,
+    String remoteUrl = '',
   }) async {
     final dir = await _fontsDir();
-    final id = DateTime.now().millisecondsSinceEpoch.toString();
+    final id = fixedId ?? DateTime.now().millisecondsSinceEpoch.toString();
     final ext = originalFileName.toLowerCase().endsWith('.otf') ? 'otf' : 'ttf';
     final cleanName = originalFileName
         .replaceAll(RegExp(r'\.(ttf|otf)$', caseSensitive: false), '')
         .trim();
     final displayName = cleanName.isEmpty ? '自定义字体' : cleanName;
-    final familyName = 'custom_font_$id';
+    final familyName = fixedFamilyName ?? 'custom_font_$id';
     final targetPath = '${dir.path}/$familyName.$ext';
 
     await File(targetPath).writeAsBytes(bytes, flush: true);
@@ -48,14 +51,16 @@ class FontManager {
       displayName: displayName,
       familyName: familyName,
       filePath: targetPath,
+      remoteUrl: remoteUrl,
     );
     await loadFontItem(item);
     return item;
   }
 
   Future<CustomFontItem> importFromUrl(String url, {String? customName}) async {
-    final uri = Uri.parse(url.trim());
-    final res = await http.get(uri).timeout(const Duration(seconds: 35));
+    final trimmed = url.trim();
+    final uri = Uri.parse(trimmed);
+    final res = await http.get(uri).timeout(const Duration(seconds: 45));
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw Exception('下载字体失败 (HTTP ${res.statusCode})');
     }
@@ -68,6 +73,26 @@ class FontManager {
           (customName != null && customName.trim().isNotEmpty)
               ? customName.trim()
               : fallbackName,
+      remoteUrl: trimmed,
+    );
+  }
+
+  Future<CustomFontItem> downloadCloudFont({
+    required CustomFontItem cloudItem,
+    required String resolvedUrl,
+  }) async {
+    final uri = Uri.parse(resolvedUrl);
+    final res = await http.get(uri).timeout(const Duration(seconds: 60));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('同步字体失败 (HTTP ${res.statusCode})');
+    }
+    final ext = cloudItem.filePath.toLowerCase().endsWith('.otf') ? 'otf' : 'ttf';
+    return importFromBytes(
+      bytes: res.bodyBytes,
+      originalFileName: '${cloudItem.displayName}.$ext',
+      fixedId: cloudItem.id,
+      fixedFamilyName: cloudItem.familyName,
+      remoteUrl: cloudItem.remoteUrl,
     );
   }
 

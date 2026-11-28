@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'pages/bookshelf_page.dart';
 import 'pages/login_page.dart';
@@ -40,17 +41,27 @@ class _QingReadRootState extends State<QingReadRoot> {
           brightness: Brightness.dark,
         );
 
+        final isWin = Platform.isWindows;
+        final winFont = isWin ? 'Microsoft YaHei UI' : null;
+        final winFallback =
+            isWin ? const ['Microsoft YaHei UI', 'Microsoft YaHei', 'SimSun'] : null;
+
         return MaterialApp(
           title: '轻阅读',
+          locale: const Locale('zh', 'CN'),
           debugShowCheckedModeBanner: false,
           themeMode: _appState.themeMode,
           theme: ThemeData(
             useMaterial3: true,
             colorScheme: lightScheme,
+            fontFamily: winFont,
+            fontFamilyFallback: winFallback,
           ),
           darkTheme: ThemeData(
             useMaterial3: true,
             colorScheme: darkScheme,
+            fontFamily: winFont,
+            fontFamilyFallback: winFallback,
           ),
           home: !_appState.initialized
               ? const Scaffold(

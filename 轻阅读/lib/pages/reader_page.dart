@@ -54,6 +54,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   PageController? _pageController;
   final ScrollController _scrollController = ScrollController();
+  final FocusNode _keyboardFocusNode = FocusNode();
 
   Size _lastBodySize = Size.zero;
   int _lastSettingsHash = 0;
@@ -78,7 +79,47 @@ class _ReaderPageState extends State<ReaderPage> {
     _setImmersive(false);
     _pageController?.dispose();
     _scrollController.dispose();
+    _keyboardFocusNode.dispose();
     super.dispose();
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (ModalRoute.of(context)?.isCurrent != true) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final isNext = key == LogicalKeyboardKey.arrowRight ||
+        key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.pageDown ||
+        key == LogicalKeyboardKey.space;
+    final isPrev = key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.pageUp;
+    if (!isNext && !isPrev) return KeyEventResult.ignored;
+
+    if (widget.appState.readerSettings.isScrollMode) {
+      if (_scrollController.hasClients) {
+        final pos = _scrollController.position;
+        final delta = (pos.viewportDimension * 0.82).clamp(120.0, 2000.0);
+        final target = (pos.pixels + (isNext ? delta : -delta))
+            .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+        _scrollController.animateTo(
+          target,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    } else {
+      if (isNext) {
+        _nextPage();
+      } else {
+        _prevPage();
+      }
+    }
+    return KeyEventResult.handled;
   }
 
   void _setImmersive(bool hidden) {
@@ -331,12 +372,37 @@ class _ReaderPageState extends State<ReaderPage> {
       }
     }
 
+    String? resolvedFamily;
+    if (settings.fontFamily.isEmpty) {
+      resolvedFamily = Platform.isWindows ? 'Microsoft YaHei UI' : null;
+    } else if (Platform.isWindows) {
+      switch (settings.fontFamily) {
+        case 'serif':
+          resolvedFamily = 'SimSun';
+          break;
+        case 'sans-serif':
+          resolvedFamily = 'Microsoft YaHei UI';
+          break;
+        case 'monospace':
+          resolvedFamily = 'NSimSun';
+          break;
+        default:
+          resolvedFamily = settings.fontFamily;
+      }
+    } else {
+      resolvedFamily = settings.fontFamily;
+    }
+
     return TextStyle(
       fontSize: settings.fontSize,
       fontWeight: settings.fontWeight,
       height: settings.lineHeight,
       letterSpacing: settings.letterSpacing,
-      fontFamily: settings.fontFamily.isEmpty ? null : settings.fontFamily,
+      fontFamily: resolvedFamily,
+      fontFamilyFallback: Platform.isWindows
+          ? const ['Microsoft YaHei UI', 'Microsoft YaHei', 'SimSun']
+          : null,
+      locale: const Locale('zh', 'CN'),
       color: effectiveColor,
       shadows: fauxBoldShadows,
     );
@@ -1247,6 +1313,39 @@ class _ReaderPageState extends State<ReaderPage> {
                                             label: const Text(
                                               '网络',
                                               style: TextStyle(fontSize: 12),
+                                            ),
+                                          ),
+                                          TextButton.icon(
+                                            onPressed: widget.appState.syncingFonts
+                                                ? null
+                                                : () async {
+                                                    final msg = await widget
+                                                        .appState
+                                                        .syncFontsWithCloud(
+                                                      applyRemoteActiveFont:
+                                                          true,
+                                                    );
+                                                    if (mounted &&
+                                                        msg != null) {
+                                                      ScaffoldMessenger.of(
+                                                              context)
+                                                          .showSnackBar(
+                                                        SnackBar(
+                                                          content: Text(msg),
+                                                        ),
+                                                      );
+                                                    }
+                                                  },
+                                            icon: const Icon(
+                                              Icons.cloud_sync_rounded,
+                                              size: 15,
+                                            ),
+                                            label: Text(
+                                              widget.appState.syncingFonts
+                                                  ? '同步中'
+                                                  : '云同步',
+                                              style:
+                                                  const TextStyle(fontSize: 12),
                                             ),
                                           ),
                                         ],
@@ -2671,20 +2770,25 @@ class _ReaderPageState extends State<ReaderPage> {
         final settings = widget.appState.readerSettings;
         final preset = settings.preset;
 
-        return Scaffold(
-          backgroundColor: preset.background,
-          body: Stack(
-            children: [
-              Positioned.fill(
-                child: SafeArea(
-                  child: _buildReaderContent(settings, preset),
+        return Focus(
+          focusNode: _keyboardFocusNode,
+          autofocus: true,
+          onKeyEvent: _handleKeyEvent,
+          child: Scaffold(
+            backgroundColor: preset.background,
+            body: Stack(
+              children: [
+                Positioned.fill(
+                  child: SafeArea(
+                    child: _buildReaderContent(settings, preset),
+                  ),
                 ),
-              ),
-              if (_showMenu) ...[
-                _buildTopOverlay(context),
-                _buildBottomOverlay(context),
+                if (_showMenu) ...[
+                  _buildTopOverlay(context),
+                  _buildBottomOverlay(context),
+                ],
               ],
-            ],
+            ),
           ),
         );
       },
@@ -2973,6 +3077,11 @@ class _ReaderPageState extends State<ReaderPage> {
     final style = TextStyle(
       fontSize: settings.headerFooterFontSize,
       color: preset.secondaryText,
+      fontFamily: Platform.isWindows ? 'Microsoft YaHei UI' : null,
+      fontFamilyFallback: Platform.isWindows
+          ? const ['Microsoft YaHei UI', 'Microsoft YaHei', 'SimSun']
+          : null,
+      locale: const Locale('zh', 'CN'),
     );
     return Padding(
       padding: padding,

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
@@ -44,6 +45,7 @@ class AppState extends ChangeNotifier {
   static const _kReaderSettingsKey = 'reader_settings_v2';
   static const _kSearchHistoryKey = 'search_history_v1';
   static const _kCustomFontsKey = 'custom_fonts_v1';
+  static const _kCloudFontsItemName = 'qingread_custom_fonts_v1';
   static const _kReadingStatsKey = 'reading_stats_v1';
   static const _kDailyReadSecondsKey = 'daily_read_seconds_v1';
 
@@ -86,6 +88,7 @@ class AppState extends ChangeNotifier {
   ReaderSettings readerSettings = const ReaderSettings();
   List<String> searchHistory = [];
   List<CustomFontItem> customFonts = [];
+  bool syncingFonts = false;
   List<ReadingStatItem> readingStats = [];
   Map<String, int> dailyReadSeconds = {};
 
@@ -195,6 +198,7 @@ class AppState extends ChangeNotifier {
 
     if (isLoggedIn) {
       await refreshAll();
+      syncFontsWithCloud(applyRemoteActiveFont: true);
       wsSync.connect(
         baseUrl: server.baseUrl,
         accessToken: server.accessToken,
@@ -471,20 +475,214 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> updateReaderSettings(ReaderSettings next) async {
+    final fontChanged = next.fontFamily != readerSettings.fontFamily;
     readerSettings = next;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kReaderSettingsKey, next.toJsonString());
+    if (fontChanged && server.isValid) {
+      _pushFontsToCloud();
+    }
   }
 
-  Future<void> addCustomFont(CustomFontItem item) async {
-    customFonts.add(item);
-    notifyListeners();
+  Future<void> _persistCustomFonts() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       _kCustomFontsKey,
       jsonEncode(customFonts.map((e) => e.toJson()).toList()),
     );
+  }
+
+  String _resolveFontRemoteUrl(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    final base = api.normalizeBaseUrl(server.baseUrl);
+    if (trimmed.startsWith('/')) return '$base$trimmed';
+    return '$base/$trimmed';
+  }
+
+  Future<void> _pushFontsToCloud() async {
+    if (!server.isValid) return;
+    try {
+      final payload = jsonEncode({
+        'fonts': customFonts
+            .where((f) => f.remoteUrl.isNotEmpty)
+            .map((f) => {
+                  'id': f.id,
+                  'displayName': f.displayName,
+                  'familyName': f.familyName,
+                  'ext': f.filePath.toLowerCase().endsWith('.otf')
+                      ? 'otf'
+                      : 'ttf',
+                  'remoteUrl': f.remoteUrl,
+                })
+            .toList(),
+        'activeFontFamily': readerSettings.fontFamily,
+        'updatedAt': DateTime.now().millisecondsSinceEpoch,
+      });
+      await api.setItem(
+        baseUrl: server.baseUrl,
+        accessToken: server.accessToken,
+        name: _kCloudFontsItemName,
+        value: payload,
+      );
+    } catch (_) {}
+  }
+
+  Future<CustomFontItem> _ensureFontUploaded(CustomFontItem item) async {
+    if (item.remoteUrl.isNotEmpty || !server.isValid) return item;
+    final file = File(item.filePath);
+    if (!await file.exists()) return item;
+    final bytes = await file.readAsBytes();
+    final ext = item.filePath.toLowerCase().endsWith('.otf') ? 'otf' : 'ttf';
+    final remotePath = await api.uploadFontFile(
+      baseUrl: server.baseUrl,
+      accessToken: server.accessToken,
+      fileName: '${item.familyName}.$ext',
+      bytes: bytes,
+    );
+    if (remotePath.isEmpty) return item;
+    return item.copyWith(remoteUrl: remotePath);
+  }
+
+  Future<String?> syncFontsWithCloud({
+    bool applyRemoteActiveFont = false,
+  }) async {
+    if (!server.isValid || syncingFonts) return null;
+    syncingFonts = true;
+    notifyListeners();
+
+    int downloaded = 0;
+    int uploaded = 0;
+    bool changed = false;
+
+    try {
+      final raw = await api.getItem(
+        baseUrl: server.baseUrl,
+        accessToken: server.accessToken,
+        name: _kCloudFontsItemName,
+      );
+
+      String cloudActiveFont = '';
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          cloudActiveFont = (decoded['activeFontFamily'] ?? '').toString();
+          final list = decoded['fonts'];
+          if (list is List) {
+            for (final entry in list.whereType<Map<String, dynamic>>()) {
+              final id = (entry['id'] ?? '').toString();
+              final displayName = (entry['displayName'] ?? '').toString();
+              final familyName = (entry['familyName'] ?? '').toString();
+              final remoteUrl = (entry['remoteUrl'] ?? '').toString();
+              final ext = (entry['ext'] ?? 'ttf').toString();
+              if (id.isEmpty || familyName.isEmpty || remoteUrl.isEmpty) {
+                continue;
+              }
+              final existingIdx = customFonts.indexWhere(
+                (f) => f.id == id || f.familyName == familyName,
+              );
+              final needsDownload = existingIdx < 0 ||
+                  !await File(customFonts[existingIdx].filePath).exists();
+              if (needsDownload) {
+                try {
+                  final resolved = _resolveFontRemoteUrl(remoteUrl);
+                  final localItem = await fontManager.downloadCloudFont(
+                    cloudItem: CustomFontItem(
+                      id: id,
+                      displayName: displayName,
+                      familyName: familyName,
+                      filePath: '$familyName.$ext',
+                      remoteUrl: remoteUrl,
+                    ),
+                    resolvedUrl: resolved,
+                  );
+                  if (existingIdx >= 0) {
+                    customFonts[existingIdx] = localItem;
+                  } else {
+                    customFonts.add(localItem);
+                  }
+                  downloaded++;
+                  changed = true;
+                } catch (_) {}
+              } else if (customFonts[existingIdx].remoteUrl.isEmpty) {
+                customFonts[existingIdx] =
+                    customFonts[existingIdx].copyWith(remoteUrl: remoteUrl);
+                changed = true;
+              }
+            }
+          }
+        }
+      }
+
+      // Upload any local fonts that don't have a cloud remoteUrl yet
+      for (var i = 0; i < customFonts.length; i++) {
+        if (customFonts[i].remoteUrl.isEmpty) {
+          try {
+            final updated = await _ensureFontUploaded(customFonts[i]);
+            if (updated.remoteUrl.isNotEmpty) {
+              customFonts[i] = updated;
+              uploaded++;
+              changed = true;
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (changed) {
+        await _persistCustomFonts();
+      }
+      if (uploaded > 0 || (raw == null && customFonts.isNotEmpty)) {
+        await _pushFontsToCloud();
+      }
+
+      if (applyRemoteActiveFont && cloudActiveFont.isNotEmpty) {
+        final hasCloudFont = !cloudActiveFont.startsWith('custom_font_') ||
+            customFonts.any((f) => f.familyName == cloudActiveFont);
+        if (hasCloudFont &&
+            readerSettings.fontFamily != cloudActiveFont &&
+            (readerSettings.fontFamily.isEmpty ||
+                cloudActiveFont.startsWith('custom_font_'))) {
+          readerSettings =
+              readerSettings.copyWith(fontFamily: cloudActiveFont);
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(
+              _kReaderSettingsKey, readerSettings.toJsonString());
+        }
+      }
+
+      if (downloaded > 0 || uploaded > 0) {
+        return '云端字体同步完成（下载 $downloaded 个，上传 $uploaded 个）';
+      }
+      return '云端字体已是最新（共 ${customFonts.length} 个自定义字体）';
+    } catch (e) {
+      return '字体同步失败: $e';
+    } finally {
+      syncingFonts = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> addCustomFont(CustomFontItem item) async {
+    customFonts.add(item);
+    notifyListeners();
+    await _persistCustomFonts();
+
+    if (server.isValid) {
+      try {
+        final uploaded = await _ensureFontUploaded(item);
+        final idx = customFonts.indexWhere((f) => f.id == item.id);
+        if (idx >= 0 && uploaded.remoteUrl != item.remoteUrl) {
+          customFonts[idx] = uploaded;
+          await _persistCustomFonts();
+          notifyListeners();
+        }
+        await _pushFontsToCloud();
+      } catch (_) {}
+    }
   }
 
   Future<void> removeCustomFont(CustomFontItem item) async {
@@ -494,11 +692,10 @@ class AppState extends ChangeNotifier {
     }
     await fontManager.deleteFontFile(item);
     notifyListeners();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _kCustomFontsKey,
-      jsonEncode(customFonts.map((e) => e.toJson()).toList()),
-    );
+    await _persistCustomFonts();
+    if (server.isValid) {
+      await _pushFontsToCloud();
+    }
   }
 
   Future<void> addSearchHistory(String query) async {

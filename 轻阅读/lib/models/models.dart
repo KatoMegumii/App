@@ -412,19 +412,38 @@ class CustomFontItem {
   final String displayName;
   final String familyName;
   final String filePath;
+  final String remoteUrl;
 
   const CustomFontItem({
     required this.id,
     required this.displayName,
     required this.familyName,
     required this.filePath,
+    this.remoteUrl = '',
   });
+
+  CustomFontItem copyWith({
+    String? id,
+    String? displayName,
+    String? familyName,
+    String? filePath,
+    String? remoteUrl,
+  }) {
+    return CustomFontItem(
+      id: id ?? this.id,
+      displayName: displayName ?? this.displayName,
+      familyName: familyName ?? this.familyName,
+      filePath: filePath ?? this.filePath,
+      remoteUrl: remoteUrl ?? this.remoteUrl,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'displayName': displayName,
         'familyName': familyName,
         'filePath': filePath,
+        'remoteUrl': remoteUrl,
       };
 
   factory CustomFontItem.fromJson(Map<String, dynamic> json) {
@@ -433,6 +452,7 @@ class CustomFontItem {
       displayName: (json['displayName'] ?? '').toString(),
       familyName: (json['familyName'] ?? '').toString(),
       filePath: (json['filePath'] ?? '').toString(),
+      remoteUrl: (json['remoteUrl'] ?? '').toString(),
     );
   }
 }

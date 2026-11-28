@@ -671,6 +671,76 @@ class ReadApiService {
     return url;
   }
 
+  Future<String> uploadFontFile({
+    required String baseUrl,
+    required String accessToken,
+    required String fileName,
+    required List<int> bytes,
+  }) async {
+    final uri = _buildUri(baseUrl, '/uploadimage', {
+      'accessToken': accessToken,
+    });
+    final request = http.MultipartRequest('POST', uri);
+    request.files.add(
+      http.MultipartFile.fromBytes(
+        'file',
+        bytes,
+        filename: fileName,
+      ),
+    );
+    final streamed = await _client
+        .send(request)
+        .timeout(const Duration(seconds: 60));
+    final response = await http.Response.fromStream(streamed);
+    final data = _parseJsonResponse(response);
+    var url = (data ?? '').toString().trim();
+    if (url.startsWith('http//assets/')) {
+      return url.substring('http//'.length);
+    }
+    final normalized = normalizeBaseUrl(baseUrl);
+    if (normalized.isNotEmpty && url.startsWith('$normalized/')) {
+      return url.substring(normalized.length + 1);
+    }
+    return url;
+  }
+
+  Future<String?> getItem({
+    required String baseUrl,
+    required String accessToken,
+    required String name,
+  }) async {
+    final data = await _get(baseUrl, '/getitem', {
+      'accessToken': accessToken,
+      'name': name,
+    });
+    if (data == null) return null;
+    final text = data.toString();
+    return text.isEmpty ? null : text;
+  }
+
+  Future<void> setItem({
+    required String baseUrl,
+    required String accessToken,
+    required String name,
+    required String value,
+  }) async {
+    final uri = _buildUri(baseUrl, '/setitem');
+    final response = await _client
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8',
+          },
+          body: {
+            'accessToken': accessToken,
+            'name': name,
+            'value': value,
+          },
+        )
+        .timeout(_defaultTimeout);
+    _parseEnvelope(response);
+  }
+
   Future<List<ReplaceRuleItem>> getReplaceRules({
     required String baseUrl,
     required String accessToken,

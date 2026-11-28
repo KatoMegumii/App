@@ -803,23 +803,39 @@ class _BookshelfPageState extends State<BookshelfPage> {
     }
 
     if (state.isGridView) {
-      return GridView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: state.gridColumns,
-          mainAxisSpacing: 14,
-          crossAxisSpacing: 12,
-          childAspectRatio: state.gridColumns == 4 ? 0.52 : 0.56,
-        ),
-        itemCount: books.length,
-        itemBuilder: (_, index) {
-          final book = books[index];
-          return _GridBookCard(
-            book: book,
-            isPinned: state.isPinned(book.bookUrl),
-            coverUrl: state.resolveCover(book.coverUrl),
-            onTap: () => _openReader(book),
-            onLongPress: () => _showBookActions(book),
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          final int effectiveCols;
+          if (width >= 600) {
+            final targetCardWidth = state.gridColumns == 2
+                ? 165.0
+                : (state.gridColumns == 4 ? 120.0 : 140.0);
+            effectiveCols = ((width - 32) / targetCardWidth)
+                .floor()
+                .clamp(state.gridColumns, 10);
+          } else {
+            effectiveCols = state.gridColumns;
+          }
+          return GridView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: effectiveCols,
+              mainAxisSpacing: 14,
+              crossAxisSpacing: 14,
+              childAspectRatio: effectiveCols >= 4 ? 0.56 : 0.58,
+            ),
+            itemCount: books.length,
+            itemBuilder: (_, index) {
+              final book = books[index];
+              return _GridBookCard(
+                book: book,
+                isPinned: state.isPinned(book.bookUrl),
+                coverUrl: state.resolveCover(book.coverUrl),
+                onTap: () => _openReader(book),
+                onLongPress: () => _showBookActions(book),
+              );
+            },
           );
         },
       );
