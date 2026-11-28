@@ -709,10 +709,15 @@ class ReadApiService {
     required String accessToken,
     required String name,
   }) async {
-    final data = await _get(baseUrl, '/getitem', {
-      'accessToken': accessToken,
-      'name': name,
-    });
+    final data = await _get(
+      baseUrl,
+      '/getitem',
+      {
+        'accessToken': accessToken,
+        'name': name,
+      },
+      timeout: const Duration(seconds: 60),
+    );
     if (data == null) return null;
     final text = data.toString();
     return text.isEmpty ? null : text;
@@ -735,7 +740,7 @@ class ReadApiService {
             'value': value,
           },
         )
-        .timeout(_defaultTimeout);
+        .timeout(const Duration(seconds: 60));
     _parseEnvelope(response);
   }
 

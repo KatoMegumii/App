@@ -526,7 +526,14 @@ class AppState extends ChangeNotifier {
               final id = (entry['id'] ?? '').toString();
               final family = (entry['familyName'] ?? '').toString();
               final remote = (entry['remoteUrl'] ?? '').toString();
-              if (id.isEmpty || family.isEmpty || remote.isEmpty) continue;
+              final chunks = entry['remoteChunks'] is List
+                  ? (entry['remoteChunks'] as List)
+                  : const [];
+              if (id.isEmpty ||
+                  family.isEmpty ||
+                  (remote.isEmpty && chunks.isEmpty)) {
+                continue;
+              }
               if (removedIds.contains(id)) continue;
               mergedByKey[id] = Map<String, dynamic>.from(entry);
             }
@@ -535,13 +542,15 @@ class AppState extends ChangeNotifier {
       } catch (_) {}
 
       for (final f in customFonts) {
-        if (f.remoteUrl.isEmpty || removedIds.contains(f.id)) continue;
+        if (!f.hasCloudSource || removedIds.contains(f.id)) continue;
         mergedByKey[f.id] = {
           'id': f.id,
           'displayName': f.displayName,
           'familyName': f.familyName,
           'ext': f.filePath.toLowerCase().endsWith('.otf') ? 'otf' : 'ttf',
           'remoteUrl': f.remoteUrl,
+          'remoteChunks': f.remoteChunks,
+          'remoteCompressed': f.remoteCompressed,
         };
       }
 
@@ -565,23 +574,28 @@ class AppState extends ChangeNotifier {
   }
 
   Future<CustomFontItem> _ensureFontUploaded(CustomFontItem item) async {
-    if (item.remoteUrl.isNotEmpty || !server.isValid) return item;
+    if (item.hasCloudSource || !server.isValid) return item;
     final file = File(item.filePath);
     if (!await file.exists()) {
       throw Exception('本地字体文件不存在');
     }
     final bytes = await file.readAsBytes();
-    final ext = item.filePath.toLowerCase().endsWith('.otf') ? 'otf' : 'ttf';
-    final remotePath = await api.uploadFontFile(
-      baseUrl: server.baseUrl,
-      accessToken: server.accessToken,
-      fileName: '${item.familyName}.$ext',
-      bytes: bytes,
-    );
-    if (remotePath.isEmpty) {
-      throw Exception('服务器未返回字体存储路径');
+    final b64Chunks = fontManager.compressAndSplitToBase64Chunks(bytes);
+    final chunkKeys = <String>[];
+    for (var i = 0; i < b64Chunks.length; i++) {
+      final key = 'qingread_font_chunk_${item.id}_$i';
+      await api.setItem(
+        baseUrl: server.baseUrl,
+        accessToken: server.accessToken,
+        name: key,
+        value: b64Chunks[i],
+      );
+      chunkKeys.add('item:$key');
     }
-    return item.copyWith(remoteUrl: remotePath);
+    return item.copyWith(
+      remoteChunks: chunkKeys,
+      remoteCompressed: true,
+    );
   }
 
   Future<String?> syncFontsWithCloud({
@@ -618,8 +632,17 @@ class AppState extends ChangeNotifier {
               final displayName = (entry['displayName'] ?? '').toString();
               final familyName = (entry['familyName'] ?? '').toString();
               final remoteUrl = (entry['remoteUrl'] ?? '').toString();
+              final remoteChunks = entry['remoteChunks'] is List
+                  ? (entry['remoteChunks'] as List)
+                      .map((e) => e.toString())
+                      .where((e) => e.isNotEmpty)
+                      .toList()
+                  : const <String>[];
+              final remoteCompressed = entry['remoteCompressed'] == true;
               final ext = (entry['ext'] ?? 'ttf').toString();
-              if (id.isEmpty || familyName.isEmpty || remoteUrl.isEmpty) {
+              if (id.isEmpty ||
+                  familyName.isEmpty ||
+                  (remoteUrl.isEmpty && remoteChunks.isEmpty)) {
                 continue;
               }
               cloudIds.add(id);
@@ -630,17 +653,48 @@ class AppState extends ChangeNotifier {
                   !await File(customFonts[existingIdx].filePath).exists();
               if (needsDownload) {
                 try {
-                  final resolved = _resolveFontRemoteUrl(remoteUrl);
-                  final localItem = await fontManager.downloadCloudFont(
-                    cloudItem: CustomFontItem(
-                      id: id,
-                      displayName: displayName,
-                      familyName: familyName,
-                      filePath: '$familyName.$ext',
-                      remoteUrl: remoteUrl,
-                    ),
-                    resolvedUrl: resolved,
+                  final cloudItem = CustomFontItem(
+                    id: id,
+                    displayName: displayName,
+                    familyName: familyName,
+                    filePath: '$familyName.$ext',
+                    remoteUrl: remoteUrl,
+                    remoteChunks: remoteChunks,
+                    remoteCompressed: remoteCompressed,
                   );
+                  final CustomFontItem localItem;
+                  if (remoteChunks.isNotEmpty &&
+                      remoteChunks.first.startsWith('item:')) {
+                    final b64Parts = <String>[];
+                    for (final ref in remoteChunks) {
+                      final key = ref.substring('item:'.length);
+                      final part = await api.getItem(
+                        baseUrl: server.baseUrl,
+                        accessToken: server.accessToken,
+                        name: key,
+                      );
+                      if (part == null || part.isEmpty) {
+                        throw Exception('云端分片缺失: $key');
+                      }
+                      b64Parts.add(part);
+                    }
+                    localItem = await fontManager.importFromBase64Chunks(
+                      cloudItem: cloudItem,
+                      base64Chunks: b64Parts,
+                    );
+                  } else {
+                    final rawSources = remoteChunks.isNotEmpty
+                        ? remoteChunks
+                        : <String>[remoteUrl];
+                    final resolvedUrls = rawSources
+                        .map(_resolveFontRemoteUrl)
+                        .where((u) => u.isNotEmpty)
+                        .toList();
+                    localItem = await fontManager.downloadCloudFont(
+                      cloudItem: cloudItem,
+                      resolvedUrls: resolvedUrls,
+                    );
+                  }
                   if (existingIdx >= 0) {
                     customFonts[existingIdx] = localItem;
                   } else {
@@ -651,9 +705,12 @@ class AppState extends ChangeNotifier {
                 } catch (e) {
                   errors.add('下载《$displayName》失败: $e');
                 }
-              } else if (customFonts[existingIdx].remoteUrl.isEmpty) {
-                customFonts[existingIdx] =
-                    customFonts[existingIdx].copyWith(remoteUrl: remoteUrl);
+              } else if (!customFonts[existingIdx].hasCloudSource) {
+                customFonts[existingIdx] = customFonts[existingIdx].copyWith(
+                  remoteUrl: remoteUrl,
+                  remoteChunks: remoteChunks,
+                  remoteCompressed: remoteCompressed,
+                );
                 changed = true;
               }
             }
@@ -661,12 +718,12 @@ class AppState extends ChangeNotifier {
         }
       }
 
-      // Upload any local fonts that don't have a cloud remoteUrl yet
+      // Upload any local fonts that don't have a cloud source yet
       for (var i = 0; i < customFonts.length; i++) {
-        if (customFonts[i].remoteUrl.isEmpty) {
+        if (!customFonts[i].hasCloudSource) {
           try {
             final updated = await _ensureFontUploaded(customFonts[i]);
-            if (updated.remoteUrl.isNotEmpty) {
+            if (updated.hasCloudSource) {
               customFonts[i] = updated;
               uploaded++;
               changed = true;
@@ -682,7 +739,7 @@ class AppState extends ChangeNotifier {
       }
 
       final hasLocalNotInCloud = customFonts.any(
-        (f) => f.remoteUrl.isNotEmpty && !cloudIds.contains(f.id),
+        (f) => f.hasCloudSource && !cloudIds.contains(f.id),
       );
       if (uploaded > 0 || hasLocalNotInCloud) {
         cloudCount = await _pushFontsToCloud(throwOnError: true);
@@ -729,7 +786,7 @@ class AppState extends ChangeNotifier {
       try {
         final uploaded = await _ensureFontUploaded(item);
         final idx = customFonts.indexWhere((f) => f.id == item.id);
-        if (idx >= 0 && uploaded.remoteUrl != item.remoteUrl) {
+        if (idx >= 0 && uploaded.hasCloudSource) {
           customFonts[idx] = uploaded;
           await _persistCustomFonts();
           notifyListeners();

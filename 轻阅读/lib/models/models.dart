@@ -413,6 +413,8 @@ class CustomFontItem {
   final String familyName;
   final String filePath;
   final String remoteUrl;
+  final List<String> remoteChunks;
+  final bool remoteCompressed;
 
   const CustomFontItem({
     required this.id,
@@ -420,7 +422,11 @@ class CustomFontItem {
     required this.familyName,
     required this.filePath,
     this.remoteUrl = '',
+    this.remoteChunks = const [],
+    this.remoteCompressed = false,
   });
+
+  bool get hasCloudSource => remoteUrl.isNotEmpty || remoteChunks.isNotEmpty;
 
   CustomFontItem copyWith({
     String? id,
@@ -428,6 +434,8 @@ class CustomFontItem {
     String? familyName,
     String? filePath,
     String? remoteUrl,
+    List<String>? remoteChunks,
+    bool? remoteCompressed,
   }) {
     return CustomFontItem(
       id: id ?? this.id,
@@ -435,6 +443,8 @@ class CustomFontItem {
       familyName: familyName ?? this.familyName,
       filePath: filePath ?? this.filePath,
       remoteUrl: remoteUrl ?? this.remoteUrl,
+      remoteChunks: remoteChunks ?? this.remoteChunks,
+      remoteCompressed: remoteCompressed ?? this.remoteCompressed,
     );
   }
 
@@ -444,15 +454,25 @@ class CustomFontItem {
         'familyName': familyName,
         'filePath': filePath,
         'remoteUrl': remoteUrl,
+        'remoteChunks': remoteChunks,
+        'remoteCompressed': remoteCompressed,
       };
 
   factory CustomFontItem.fromJson(Map<String, dynamic> json) {
+    final chunks = json['remoteChunks'] is List
+        ? (json['remoteChunks'] as List)
+            .map((e) => e.toString())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : const <String>[];
     return CustomFontItem(
       id: (json['id'] ?? '').toString(),
       displayName: (json['displayName'] ?? '').toString(),
       familyName: (json['familyName'] ?? '').toString(),
       filePath: (json['filePath'] ?? '').toString(),
       remoteUrl: (json['remoteUrl'] ?? '').toString(),
+      remoteChunks: chunks,
+      remoteCompressed: json['remoteCompressed'] == true,
     );
   }
 }
