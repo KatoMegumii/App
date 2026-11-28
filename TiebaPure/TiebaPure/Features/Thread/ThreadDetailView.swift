@@ -2586,7 +2586,7 @@ private struct ReplyControlBar: View {
         }
         .padding(.horizontal, TiebaPureTheme.Spacing.md)
         .frame(minHeight: controlHeight, alignment: .center)
-        .background(.regularMaterial)
+        .background(Color(uiColor: .systemBackground))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("thread-reply-control-bar")
     }
@@ -2631,7 +2631,7 @@ private struct ReplyControlBar: View {
             .frame(height: controlHeight, alignment: .center)
             .background(
                 Capsule(style: .continuous)
-                    .fill(TiebaPureTheme.ColorToken.readerGroupedBackground)
+                    .fill(Color(uiColor: .secondarySystemBackground))
             )
             VStack(alignment: .leading, spacing: TiebaPureTheme.Spacing.xxs) {
                 ForEach(ThreadReplySort.allCases) { item in
@@ -2640,7 +2640,7 @@ private struct ReplyControlBar: View {
             }
             .background(
                 RoundedRectangle(cornerRadius: TiebaPureTheme.Radius.chip, style: .continuous)
-                    .fill(TiebaPureTheme.ColorToken.readerGroupedBackground)
+                    .fill(Color(uiColor: .secondarySystemBackground))
             )
         }
     }
@@ -2663,7 +2663,7 @@ private struct ReplyControlBar: View {
                 .offset(y: ReplyControlBarLayout.opticalTextOffset)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(sortType == item ? Color(uiColor: .systemBackground) : Color.clear)
+                        .fill(sortType == item ? Color(uiColor: .tertiarySystemBackground) : Color.clear)
                         .padding(3)
                 )
         }

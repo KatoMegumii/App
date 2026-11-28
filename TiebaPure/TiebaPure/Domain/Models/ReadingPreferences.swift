@@ -225,10 +225,15 @@ enum ReaderTypographyPolicy {
         let preferredFont: UIFont
         if let postScriptName = fontFamily.importedPostScriptName,
            let imported = UIFont(name: postScriptName, size: pointSize) {
-            let weightedDescriptor = imported.fontDescriptor.addingAttributes([
-                .traits: [UIFontDescriptor.TraitKey.weight: weight]
-            ])
-            preferredFont = UIFont(descriptor: weightedDescriptor, size: pointSize)
+            if weight == .regular {
+                preferredFont = imported
+            } else {
+                let weightedDescriptor = imported.fontDescriptor.addingAttributes([
+                    .traits: [UIFontDescriptor.TraitKey.weight: weight]
+                ])
+                let candidate = UIFont(descriptor: weightedDescriptor, size: pointSize)
+                preferredFont = candidate.familyName == imported.familyName ? candidate : imported
+            }
         } else {
             let weightedDescriptor = referenceFont.fontDescriptor.addingAttributes([
                 .traits: [UIFontDescriptor.TraitKey.weight: weight]
@@ -553,10 +558,13 @@ enum ReaderFontImportPolicy {
     static let supportedFileExtensions = ["ttf", "otf"]
 
     static var allowedContentTypes: [UTType] {
-        let contentTypes = supportedFileExtensions.compactMap {
-            UTType(filenameExtension: $0, conformingTo: .data)
+        var contentTypes: [UTType] = [.font, .data]
+        for ext in supportedFileExtensions {
+            if let type = UTType(filenameExtension: ext) {
+                contentTypes.append(type)
+            }
         }
-        return contentTypes.isEmpty ? [.data] : contentTypes
+        return contentTypes
     }
 
     static func supports(fileExtension: String) -> Bool {
@@ -580,7 +588,7 @@ enum ReaderFontStoreError: LocalizedError, Equatable {
         case .unsupportedFile:
             return "请选择 TTF 或 OTF 字体文件。"
         case .fileTooLarge:
-            return "字体文件超过 20 MB，未导入。"
+            return "字体文件超过 60 MB，未导入。"
         case .tooManyFonts:
             return "最多导入 20 个字体，请先删除不再使用的字体。"
         case .invalidFont:
@@ -604,7 +612,7 @@ struct PreparedReaderFontImport: Sendable {
 @MainActor
 final class ReaderFontStore: ObservableObject {
     static let shared = ReaderFontStore()
-    nonisolated static let maximumFontByteCount = 20 * 1_024 * 1_024
+    nonisolated static let maximumFontByteCount = 60 * 1_024 * 1_024
     nonisolated static let maximumImportedFonts = 20
 
     @Published private(set) var entries: [ImportedReaderFont] = []
@@ -671,18 +679,32 @@ final class ReaderFontStore: ObservableObject {
         defer {
             if accessed { sourceURL.stopAccessingSecurityScopedResource() }
         }
-        let values = try sourceURL.resourceValues(forKeys: [
-            .fileSizeKey,
-            .isRegularFileKey,
-            .isSymbolicLinkKey
-        ])
-        guard values.isRegularFile == true, values.isSymbolicLink != true else {
+        var coordinationError: NSError?
+        var readResult: Result<Data, Error>?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: sourceURL, options: [], error: &coordinationError) { coordinatedURL in
+            readResult = Result {
+                let values = try? coordinatedURL.resourceValues(forKeys: [
+                    .fileSizeKey,
+                    .isDirectoryKey,
+                    .isSymbolicLinkKey
+                ])
+                if values?.isDirectory == true || values?.isSymbolicLink == true {
+                    throw ReaderFontStoreError.invalidFont
+                }
+                if let fileSize = values?.fileSize, fileSize > maximumFontByteCount {
+                    throw ReaderFontStoreError.fileTooLarge
+                }
+                return try Data(contentsOf: coordinatedURL)
+            }
+        }
+        if let coordinationError {
+            throw coordinationError
+        }
+        guard let readResult else {
             throw ReaderFontStoreError.invalidFont
         }
-        if let fileSize = values.fileSize, fileSize > maximumFontByteCount {
-            throw ReaderFontStoreError.fileTooLarge
-        }
-        let data = try Data(contentsOf: sourceURL, options: [.mappedIfSafe, .uncached])
+        let data = try readResult.get()
         guard data.isEmpty == false, data.count <= maximumFontByteCount else {
             throw data.count > maximumFontByteCount
                 ? ReaderFontStoreError.fileTooLarge
