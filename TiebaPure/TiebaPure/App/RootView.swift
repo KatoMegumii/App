@@ -290,6 +290,11 @@ private struct MainTabView: View {
     let account: Account?
     @State private var selectedTab: RootTab = .home
     @State private var homeRefreshToken = 0
+    @State private var isHomeAtRoot = true
+
+    private var homeTabSystemImage: String {
+        (selectedTab == .home && isHomeAtRoot) ? "arrow.clockwise" : "house"
+    }
 
     var body: some View {
         Group {
@@ -309,8 +314,12 @@ private struct MainTabView: View {
     @available(iOS 18.0, *)
     private var modernTabView: some View {
         TabView(selection: tabSelection) {
-            Tab("首页", systemImage: selectedTab == .home ? "arrow.clockwise" : "house", value: RootTab.home) {
-                HomeView(account: account, refreshToken: homeRefreshToken)
+            Tab("首页", systemImage: homeTabSystemImage, value: RootTab.home) {
+                HomeView(
+                    account: account,
+                    refreshToken: homeRefreshToken,
+                    onRootStateChange: { isHomeAtRoot = $0 }
+                )
             }
 
             Tab("进吧", systemImage: "square.grid.2x2", value: RootTab.forums) {
@@ -325,9 +334,13 @@ private struct MainTabView: View {
 
     private var legacyTabView: some View {
         TabView(selection: tabSelection) {
-            HomeView(account: account, refreshToken: homeRefreshToken)
+            HomeView(
+                account: account,
+                refreshToken: homeRefreshToken,
+                onRootStateChange: { isHomeAtRoot = $0 }
+            )
                 .tabItem {
-                    Label("首页", systemImage: selectedTab == .home ? "arrow.clockwise" : "house")
+                    Label("首页", systemImage: homeTabSystemImage)
                 }
                 .tag(RootTab.home)
 
@@ -472,6 +485,22 @@ struct TabSelectionObserver: UIViewControllerRepresentable {
             }
             observedController = nil
             previousDelegate = nil
+        }
+
+        @available(iOS 18.0, *)
+        func tabBarController(
+            _ tabBarController: UITabBarController,
+            shouldSelectTab tab: UITab
+        ) -> Bool {
+            if tabBarController.selectedTab === tab,
+               tabBarController.tabs.first === tab {
+                onReselectHome()
+                return false
+            }
+            return previousDelegate?.tabBarController?(
+                tabBarController,
+                shouldSelectTab: tab
+            ) ?? true
         }
 
         func tabBarController(

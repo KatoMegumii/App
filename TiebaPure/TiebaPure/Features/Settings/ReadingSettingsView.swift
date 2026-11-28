@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct ReadingSettingsView: View {
@@ -63,7 +64,7 @@ struct ReadingSettingsView: View {
             } header: {
                 Text("字体")
             } footer: {
-                Text("内置圆体、衬线和等宽只改变有对应字形的西文；更换中文字体请导入包含中文字形的 TTF 或 OTF。单个文件不超过 60 MB，最多导入 20 个，字体只保存在本机应用私有目录。")
+                Text("内置圆体、衬线和等宽只改变有对应字形的西文；更换中文字体请导入包含中文字形的 TTF、OTF 或 TTC。单个文件不超过 60 MB，最多导入 20 个，字体只保存在本机应用私有目录。")
             }
 
             Section {
@@ -149,12 +150,15 @@ struct ReadingSettingsView: View {
         }
         .navigationTitle("阅读设置")
         .fullScreenInteractiveNavigationPop()
-        .fileImporter(
-            isPresented: $showsFontImporter,
-            allowedContentTypes: ReaderFontImportPolicy.allowedContentTypes,
-            allowsMultipleSelection: false,
-            onCompletion: handleFontImport
-        )
+        .sheet(isPresented: $showsFontImporter) {
+            FontDocumentPicker { url in
+                showsFontImporter = false
+                if let url {
+                    handleFontImport(.success([url]))
+                }
+            }
+            .ignoresSafeArea()
+        }
         .confirmationDialog(
             "删除这个字体？",
             isPresented: Binding(
@@ -248,5 +252,43 @@ struct ReadingSettingsView: View {
             get: { store.preferences.mediaLoading },
             set: { store.select(mediaLoading: $0) }
         )
+    }
+}
+
+private struct FontDocumentPicker: UIViewControllerRepresentable {
+    let onPick: (URL?) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onPick: onPick)
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let controller = UIDocumentPickerViewController(
+            forOpeningContentTypes: [.item],
+            asCopy: true
+        )
+        controller.allowsMultipleSelection = false
+        controller.delegate = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {
+        context.coordinator.onPick = onPick
+    }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        var onPick: (URL?) -> Void
+
+        init(onPick: @escaping (URL?) -> Void) {
+            self.onPick = onPick
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            onPick(urls.first)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onPick(nil)
+        }
     }
 }

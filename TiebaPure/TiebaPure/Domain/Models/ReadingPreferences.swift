@@ -555,7 +555,7 @@ struct ImportedReaderFont: Identifiable, Equatable, Codable, Sendable {
 }
 
 enum ReaderFontImportPolicy {
-    static let supportedFileExtensions = ["ttf", "otf"]
+    static let supportedFileExtensions = ["ttf", "otf", "ttc"]
 
     static var allowedContentTypes: [UTType] {
         var contentTypes: [UTType] = [.font, .data]
@@ -586,7 +586,7 @@ enum ReaderFontStoreError: LocalizedError, Equatable {
         case .persistenceUnavailable:
             return "自定义字体存储暂不可用。"
         case .unsupportedFile:
-            return "请选择 TTF 或 OTF 字体文件。"
+            return "请选择 TTF、OTF 或 TTC 字体文件。"
         case .fileTooLarge:
             return "字体文件超过 60 MB，未导入。"
         case .tooManyFonts:
@@ -710,19 +710,39 @@ final class ReaderFontStore: ObservableObject {
                 ? ReaderFontStoreError.fileTooLarge
                 : ReaderFontStoreError.invalidFont
         }
-        guard let provider = CGDataProvider(data: data as CFData),
-              let font = CGFont(provider),
-              let postScriptName = font.postScriptName as String?,
-              ReaderFontFamily.imported(postScriptName: postScriptName) != nil else {
+        guard let metadata = Self.extractFontMetadata(from: data),
+              ReaderFontFamily.imported(postScriptName: metadata.postScriptName) != nil else {
             throw ReaderFontStoreError.invalidFont
         }
         return PreparedReaderFontImport(
             data: data,
             fileExtension: fileExtension,
-            postScriptName: postScriptName,
-            displayName: (font.fullName as String?) ?? postScriptName,
+            postScriptName: metadata.postScriptName,
+            displayName: metadata.displayName,
             sha256: SecurePersistenceDigest.sha256(data)
         )
+    }
+
+    nonisolated private static func extractFontMetadata(from data: Data) -> (postScriptName: String, displayName: String)? {
+        if let provider = CGDataProvider(data: data as CFData),
+           let font = CGFont(provider),
+           let postScriptName = font.postScriptName as String?,
+           postScriptName.isEmpty == false {
+            let displayName = (font.fullName as String?) ?? postScriptName
+            return (postScriptName, displayName)
+        }
+        if let descriptors = CTFontManagerCreateFontDescriptorsFromData(data as CFData) as? [CTFontDescriptor] {
+            for descriptor in descriptors {
+                if let postScriptName = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) as? String,
+                   postScriptName.isEmpty == false {
+                    let displayName = (CTFontDescriptorCopyAttribute(descriptor, kCTFontDisplayNameAttribute) as? String)
+                        ?? (CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute) as? String)
+                        ?? postScriptName
+                    return (postScriptName, displayName)
+                }
+            }
+        }
+        return nil
     }
 
     @discardableResult
@@ -764,17 +784,22 @@ final class ReaderFontStore: ObservableObject {
         do {
             displayName = try await Task.detached(priority: .userInitiated) {
                 guard prepared.sha256 == SecurePersistenceDigest.sha256(prepared.data),
-                      let provider = CGDataProvider(data: prepared.data as CFData),
-                      let font = CGFont(provider),
-                      font.postScriptName as String? == prepared.postScriptName else {
+                      let metadata = Self.extractFontMetadata(from: prepared.data),
+                      metadata.postScriptName == prepared.postScriptName else {
                     throw ReaderFontStoreError.invalidFont
                 }
+                if fileManager.fileExists(atPath: directoryURL.path) == false {
+                    try fileManager.createDirectory(
+                        at: directoryURL,
+                        withIntermediateDirectories: true
+                    )
+                }
                 try prepared.data.write(to: destinationURL, options: [.atomic])
-                try fileManager.setAttributes(
+                try? fileManager.setAttributes(
                     Self.protectedFileAttributes,
                     ofItemAtPath: destinationURL.path
                 )
-                return (font.fullName as String?) ?? prepared.postScriptName
+                return metadata.displayName
             }.value
         } catch {
             try? fileManager.removeItem(at: destinationURL)
@@ -864,7 +889,7 @@ final class ReaderFontStore: ObservableObject {
                 )
                 for child in children {
                     let fileExtension = child.pathExtension.lowercased()
-                    guard ["ttf", "otf"].contains(fileExtension),
+                    guard ReaderFontImportPolicy.supports(fileExtension: fileExtension),
                           referenced.contains(child.lastPathComponent) == false else { continue }
                     let values = try child.resourceValues(forKeys: [
                         .isRegularFileKey,
@@ -888,7 +913,7 @@ final class ReaderFontStore: ObservableObject {
         directoryURL: URL
     ) -> Bool {
         let fileExtension = (font.fileName as NSString).pathExtension.lowercased()
-        guard ["ttf", "otf"].contains(fileExtension),
+        guard ReaderFontImportPolicy.supports(fileExtension: fileExtension),
               font.fileName == "\(font.sha256).\(fileExtension)",
               font.sha256.utf8.count == 64,
               font.sha256.utf8.allSatisfy({
@@ -905,11 +930,10 @@ final class ReaderFontStore: ObservableObject {
               values.isSymbolicLink != true,
               (values.fileSize ?? 0) > 0,
               (values.fileSize ?? 0) <= Self.maximumFontByteCount,
-              let data = try? Data(contentsOf: fileURL, options: [.mappedIfSafe, .uncached]),
+              let data = try? Data(contentsOf: fileURL),
               SecurePersistenceDigest.sha256(data) == font.sha256,
-              let provider = CGDataProvider(data: data as CFData),
-              let storedFont = CGFont(provider),
-              storedFont.postScriptName as String? == font.postScriptName else { return false }
+              let metadata = Self.extractFontMetadata(from: data),
+              metadata.postScriptName == font.postScriptName else { return false }
         return true
     }
 

@@ -9,6 +9,7 @@ struct HomeView: View {
     @Environment(\.readingPreferences) private var readingPreferences
     let account: Account?
     var refreshToken: Int = 0
+    var onRootStateChange: ((Bool) -> Void)? = nil
 
     @ObservedObject private var blocklistStore = BlocklistStore.shared
     @State private var activeSearch: SearchRoute?
@@ -56,6 +57,18 @@ struct HomeView: View {
         .toolbar(.visible, for: .tabBar)
         .onChange(of: horizontalSizeClass) { sizeClass in
             foldNavigationForSizeClassChange(to: sizeClass)
+        }
+        .onAppear {
+            reportRootState()
+        }
+        .onChange(of: navigationPath) { _ in
+            reportRootState()
+        }
+        .onChange(of: activeSearch) { _ in
+            reportRootState()
+        }
+        .onChange(of: splitDetailPath) { _ in
+            reportRootState()
         }
         .onChange(of: refreshToken) { _ in
             // Observe outside the feed's navigation destination so reselecting
@@ -221,6 +234,11 @@ struct HomeView: View {
 
     private var usesSplitDetailLayout: Bool {
         horizontalSizeClass == .regular
+    }
+
+    private func reportRootState() {
+        let isAtRoot = navigationPath.isEmpty && activeSearch == nil && splitDetailPath.isEmpty
+        onRootStateChange?(isAtRoot)
     }
 
     // Search presents in exactly one column per layout: the feed stack when
