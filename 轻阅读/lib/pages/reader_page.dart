@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -2213,6 +2214,11 @@ class _ReaderPageState extends State<ReaderPage> {
         fileName: res.fileName,
         bytes: res.bytes,
       );
+      if (savedPath != null &&
+          savedPath.isNotEmpty &&
+          (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+        await File(savedPath).writeAsBytes(res.bytes, flush: true);
+      }
       if (!mounted) return;
       if (savedPath != null && savedPath.isNotEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(

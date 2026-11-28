@@ -17,5 +17,6 @@
   * 「我的」首页内置近 16 周 GitHub 风格阅读热力图与阅读时长统计
 
 ## 打包说明
-* **Android APK**：Windows 本地运行 `build-apk.ps1`（约 35 秒出包），或在 GitHub Actions 手动选择 `android` / `both`。
+* **Android APK**：Windows 本地运行 `build-apk.ps1`（约 35 秒出包），或在 GitHub Actions 手动选择 `android` / `both` / `all`。
 * **iOS 未签名 IPA**：推送代码到 `main` 自动触发云端 macOS 编译，在 Actions 页面底部下载 `qingread-ios-unsigned-ipa` 解压后用 LCSign 签名安装。
+* **Windows 单文件便携版 EXE**：推送代码到 `main`（或在 Actions 手动选择 `windows`）自动触发云端 Windows 编译，在 Actions 页面底部下载 `qingread-windows-portable` 解压后直接双击 `qingread-windows-portable.exe` 运行（无需安装）。
