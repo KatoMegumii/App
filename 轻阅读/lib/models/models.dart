@@ -182,6 +182,29 @@ class BookItem {
     );
   }
 
+  Map<String, dynamic> toCacheJson() => {
+        'bookUrl': bookUrl,
+        'tocUrl': tocUrl,
+        'origin': origin,
+        'originName': originName,
+        'name': name,
+        'author': author,
+        'kind': kind,
+        'coverUrl': coverUrl,
+        'intro': intro,
+        'bookgroup': bookgroup,
+        'latestChapterTitle': latestChapterTitle,
+        'totalChapterNum': totalChapterNum,
+        'durChapterTitle': durChapterTitle,
+        'durChapterIndex': durChapterIndex,
+        'durChapterPos': durChapterPos,
+        'durChapterTime': durChapterTime,
+        'latestChapterTime': latestChapterTime,
+        'wordCount': wordCount,
+        'useReplaceRule': useReplaceRule,
+        'type': type,
+      };
+
   Map<String, dynamic> toSearchBookJson() => {
         'bookUrl': bookUrl,
         'tocUrl': tocUrl,
@@ -210,6 +233,11 @@ class BookGroupItem {
       order: BookItem._toInt(json['grouporder']),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'bookgroup': name,
+        'grouporder': order,
+      };
 }
 
 class BookSourceItem {
@@ -252,6 +280,14 @@ class BookSourceItem {
       enabledExplore: json['enabledExplore'] == true,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'bookSourceName': name,
+        'bookSourceUrl': url,
+        'bookSourceGroup': group,
+        'enabled': enabled,
+        'enabledExplore': enabledExplore,
+      };
 }
 
 class ExploreKindItem {
@@ -694,6 +730,9 @@ class ReaderSettings {
   final double footerPaddingRight;
   final String fontFamily; // '' = system, 'serif', 'sans-serif', 'monospace', or custom family
   final int themeIndex;
+  final bool followSystemTheme;
+  final int dayThemeIndex;
+  final int nightThemeIndex;
   final bool useCustomColors;
   final int customBgColor;
   final int customTextColor;
@@ -732,6 +771,9 @@ class ReaderSettings {
     this.footerPaddingRight = 20.0,
     this.fontFamily = '',
     this.themeIndex = 0,
+    this.followSystemTheme = false,
+    this.dayThemeIndex = 0,
+    this.nightThemeIndex = 8,
     this.useCustomColors = false,
     this.customBgColor = 0xFFF5EFE0,
     this.customTextColor = 0xFF2D261E,
@@ -780,6 +822,21 @@ class ReaderSettings {
     return kReaderThemes[themeIndex.clamp(0, kReaderThemes.length - 1)];
   }
 
+  ReaderThemePreset resolvePreset(Brightness platformBrightness) {
+    if (followSystemTheme) {
+      if (platformBrightness == Brightness.dark) {
+        final idx = nightThemeIndex.clamp(0, kReaderThemes.length - 1);
+        final candidate = kReaderThemes[idx];
+        return candidate.isDark ? candidate : kReaderThemes.last;
+      } else {
+        final idx = dayThemeIndex.clamp(0, kReaderThemes.length - 1);
+        final candidate = kReaderThemes[idx];
+        return !candidate.isDark ? candidate : kReaderThemes.first;
+      }
+    }
+    return preset;
+  }
+
   ReaderSettings copyWith({
     double? fontSize,
     int? fontWeightIndex,
@@ -814,6 +871,9 @@ class ReaderSettings {
     double? footerPaddingRight,
     String? fontFamily,
     int? themeIndex,
+    bool? followSystemTheme,
+    int? dayThemeIndex,
+    int? nightThemeIndex,
     bool? useCustomColors,
     int? customBgColor,
     int? customTextColor,
@@ -852,6 +912,9 @@ class ReaderSettings {
       footerPaddingRight: footerPaddingRight ?? this.footerPaddingRight,
       fontFamily: fontFamily ?? this.fontFamily,
       themeIndex: themeIndex ?? this.themeIndex,
+      followSystemTheme: followSystemTheme ?? this.followSystemTheme,
+      dayThemeIndex: dayThemeIndex ?? this.dayThemeIndex,
+      nightThemeIndex: nightThemeIndex ?? this.nightThemeIndex,
       useCustomColors: useCustomColors ?? this.useCustomColors,
       customBgColor: customBgColor ?? this.customBgColor,
       customTextColor: customTextColor ?? this.customTextColor,
@@ -894,6 +957,9 @@ class ReaderSettings {
         'footerPaddingRight': footerPaddingRight,
         'fontFamily': fontFamily,
         'themeIndex': themeIndex,
+        'followSystemTheme': followSystemTheme,
+        'dayThemeIndex': dayThemeIndex,
+        'nightThemeIndex': nightThemeIndex,
         'useCustomColors': useCustomColors,
         'customBgColor': customBgColor,
         'customTextColor': customTextColor,
@@ -972,6 +1038,9 @@ class ReaderSettings {
             (map['footerPaddingRight'] as num?)?.toDouble() ?? legacyH,
         fontFamily: (map['fontFamily'] ?? '').toString(),
         themeIndex: (map['themeIndex'] as num?)?.toInt() ?? 0,
+        followSystemTheme: map['followSystemTheme'] == true,
+        dayThemeIndex: (map['dayThemeIndex'] as num?)?.toInt() ?? 0,
+        nightThemeIndex: (map['nightThemeIndex'] as num?)?.toInt() ?? 8,
         useCustomColors: map['useCustomColors'] == true,
         customBgColor: (map['customBgColor'] as num?)?.toInt() ?? 0xFFF5EFE0,
         customTextColor:

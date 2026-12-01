@@ -115,4 +115,72 @@ class OfflineCacheService {
       }
     } catch (_) {}
   }
+
+  Future<File> _librarySnapshotFile() async {
+    final base = await getApplicationDocumentsDirectory();
+    return File('${base.path}/library_cache_v1.json');
+  }
+
+  Future<void> saveLibrarySnapshot({
+    required List<BookItem> bookshelf,
+    required List<BookGroupItem> groups,
+    required List<BookSourceItem> sources,
+  }) async {
+    try {
+      final file = await _librarySnapshotFile();
+      final payload = jsonEncode({
+        'bookshelf': bookshelf.map((b) => b.toCacheJson()).toList(),
+        'groups': groups.map((g) => g.toJson()).toList(),
+        'sources': sources.map((s) => s.toJson()).toList(),
+        'savedAt': DateTime.now().millisecondsSinceEpoch,
+      });
+      await file.writeAsString(payload, flush: true);
+    } catch (_) {}
+  }
+
+  Future<
+      ({
+        List<BookItem> bookshelf,
+        List<BookGroupItem> groups,
+        List<BookSourceItem> sources,
+      })?> loadLibrarySnapshot() async {
+    try {
+      final file = await _librarySnapshotFile();
+      if (!await file.exists()) return null;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map<String, dynamic>) return null;
+      final books = (decoded['bookshelf'] is List)
+          ? (decoded['bookshelf'] as List)
+              .whereType<Map<String, dynamic>>()
+              .map(BookItem.fromJson)
+              .toList()
+          : <BookItem>[];
+      final grps = (decoded['groups'] is List)
+          ? (decoded['groups'] as List)
+              .whereType<Map<String, dynamic>>()
+              .map(BookGroupItem.fromJson)
+              .where((g) => g.name.isNotEmpty)
+              .toList()
+          : <BookGroupItem>[];
+      final srcs = (decoded['sources'] is List)
+          ? (decoded['sources'] as List)
+              .whereType<Map<String, dynamic>>()
+              .map(BookSourceItem.fromJson)
+              .where((s) => s.url.isNotEmpty)
+              .toList()
+          : <BookSourceItem>[];
+      return (bookshelf: books, groups: grps, sources: srcs);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> clearLibrarySnapshot() async {
+    try {
+      final file = await _librarySnapshotFile();
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
+  }
 }

@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 import '../services/book_export_service.dart';
+import '../services/cover_cache_service.dart';
 import '../services/font_manager.dart';
 import '../services/offline_cache_service.dart';
 import '../services/read_api_service.dart';
@@ -98,7 +100,35 @@ class AppState extends ChangeNotifier {
   bool loadingBookshelf = false;
   String? bookshelfError;
 
+  Timer? _readerSettingsSaveTimer;
+  Timer? _librarySaveTimer;
+  DateTime _lastNetworkRefreshAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   bool get isLoggedIn => server.isValid;
+
+  void pauseBackgroundWork() {
+    wsSync.pause();
+  }
+
+  void resumeBackgroundWork() {
+    if (!isLoggedIn) return;
+    wsSync.resume();
+    // Avoid redundant network refreshes when quickly switching apps (< 60s).
+    if (DateTime.now().difference(_lastNetworkRefreshAt).inSeconds >= 60) {
+      _silentRefreshBookshelf();
+    }
+  }
+
+  void _scheduleSaveLibrarySnapshot() {
+    _librarySaveTimer?.cancel();
+    _librarySaveTimer = Timer(const Duration(milliseconds: 500), () {
+      offlineCache.saveLibrarySnapshot(
+        bookshelf: bookshelf,
+        groups: groups,
+        sources: sources,
+      );
+    });
+  }
 
   Color get seedColor => useCustomSeedColor
       ? Color(customSeedColorValue)
@@ -193,17 +223,62 @@ class AppState extends ChangeNotifier {
       } catch (_) {}
     }
 
+    // Pre-warm local cover file index so cached covers render on the very first frame.
+    await CoverCacheService.instance.init();
+
+    // Load cached bookshelf, groups & sources from local disk for instant cold start.
+    if (isLoggedIn) {
+      final cached = await offlineCache.loadLibrarySnapshot();
+      if (cached != null) {
+        bookshelf = cached.bookshelf;
+        groups = cached.groups;
+        sources = cached.sources;
+      }
+    }
+
     initialized = true;
     notifyListeners();
 
     if (isLoggedIn) {
-      await refreshAll();
+      // If we already have cached books, sync quietly in background without spinner.
+      if (bookshelf.isNotEmpty) {
+        _silentRefreshAll();
+      } else {
+        await refreshAll();
+      }
       syncFontsWithCloud(applyRemoteActiveFont: true);
       wsSync.connect(
         baseUrl: server.baseUrl,
         accessToken: server.accessToken,
       );
     }
+  }
+
+  Future<void> _silentRefreshAll() async {
+    if (!server.isValid) return;
+    try {
+      final results = await Future.wait([
+        api.getBookshelf(
+          baseUrl: server.baseUrl,
+          accessToken: server.accessToken,
+        ),
+        api.getGroups(
+          baseUrl: server.baseUrl,
+          accessToken: server.accessToken,
+        ),
+        api.getBookSources(
+          baseUrl: server.baseUrl,
+          accessToken: server.accessToken,
+          includeDisabled: true,
+        ),
+      ]);
+      bookshelf = results[0] as List<BookItem>;
+      groups = results[1] as List<BookGroupItem>;
+      sources = results[2] as List<BookSourceItem>;
+      _lastNetworkRefreshAt = DateTime.now();
+      _scheduleSaveLibrarySnapshot();
+      notifyListeners();
+    } catch (_) {}
   }
 
   Future<void> _silentRefreshBookshelf() async {
@@ -221,6 +296,8 @@ class AppState extends ChangeNotifier {
       ]);
       bookshelf = results[0] as List<BookItem>;
       groups = results[1] as List<BookGroupItem>;
+      _lastNetworkRefreshAt = DateTime.now();
+      _scheduleSaveLibrarySnapshot();
       notifyListeners();
     } catch (_) {}
   }
@@ -258,6 +335,7 @@ class AppState extends ChangeNotifier {
     bookshelf = [];
     groups = [];
     sources = [];
+    await offlineCache.clearLibrarySnapshot();
     await _persistServer();
     notifyListeners();
   }
@@ -288,6 +366,8 @@ class AppState extends ChangeNotifier {
       bookshelf = results[0] as List<BookItem>;
       groups = results[1] as List<BookGroupItem>;
       sources = results[2] as List<BookSourceItem>;
+      _lastNetworkRefreshAt = DateTime.now();
+      _scheduleSaveLibrarySnapshot();
     } catch (e) {
       bookshelfError = e.toString();
     } finally {
@@ -303,6 +383,7 @@ class AppState extends ChangeNotifier {
       accessToken: server.accessToken,
       includeDisabled: true,
     );
+    _scheduleSaveLibrarySnapshot();
     notifyListeners();
   }
 
@@ -324,6 +405,7 @@ class AppState extends ChangeNotifier {
       book: book,
     );
     bookshelf.removeWhere((b) => b.bookUrl == book.bookUrl);
+    _scheduleSaveLibrarySnapshot();
     notifyListeners();
   }
 
@@ -332,6 +414,7 @@ class AppState extends ChangeNotifier {
     required int chapterIndex,
     required String chapterTitle,
     required double pos,
+    bool notify = true,
   }) {
     final idx = bookshelf.indexWhere((b) => b.bookUrl == bookUrl);
     if (idx >= 0) {
@@ -342,7 +425,8 @@ class AppState extends ChangeNotifier {
         durChapterTime: DateTime.now().millisecondsSinceEpoch,
       );
       bookshelf.sort((a, b) => b.durChapterTime.compareTo(a.durChapterTime));
-      notifyListeners();
+      _scheduleSaveLibrarySnapshot();
+      if (notify) notifyListeners();
     }
   }
 
@@ -478,8 +562,11 @@ class AppState extends ChangeNotifier {
     final fontChanged = next.fontFamily != readerSettings.fontFamily;
     readerSettings = next;
     notifyListeners();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kReaderSettingsKey, next.toJsonString());
+    _readerSettingsSaveTimer?.cancel();
+    _readerSettingsSaveTimer = Timer(const Duration(milliseconds: 350), () async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kReaderSettingsKey, readerSettings.toJsonString());
+    });
     if (fontChanged && server.isValid) {
       _pushFontsToCloud();
     }

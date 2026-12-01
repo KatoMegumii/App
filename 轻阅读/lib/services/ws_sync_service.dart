@@ -5,11 +5,11 @@ import 'dart:io';
 class WsSyncService {
   WebSocket? _socket;
   Timer? _reconnectTimer;
-  Timer? _heartbeatTimer;
 
   String _baseUrl = '';
   String _accessToken = '';
   bool _disposed = false;
+  bool _paused = false;
   bool _connected = false;
   int _retryAttempt = 0;
 
@@ -44,17 +44,42 @@ class WsSyncService {
       return;
     }
     _disposed = false;
+    _paused = false;
     _baseUrl = baseUrl;
     _accessToken = accessToken;
     _retryAttempt = 0;
     _openSocket();
   }
 
+  /// Pause WebSocket while app is in background to save mobile battery & radio wakeups.
+  void pause() {
+    if (_paused) return;
+    _paused = true;
+    _reconnectTimer?.cancel();
+    try {
+      _socket?.close();
+    } catch (_) {}
+    _socket = null;
+    _setConnected(false);
+  }
+
+  /// Resume WebSocket when app returns to foreground.
+  void resume() {
+    if (!_paused) return;
+    _paused = false;
+    if (!_disposed && _baseUrl.isNotEmpty && _accessToken.isNotEmpty) {
+      _retryAttempt = 0;
+      _openSocket();
+    }
+  }
+
   void disconnect() {
     _disposed = true;
+    _paused = false;
     _reconnectTimer?.cancel();
-    _heartbeatTimer?.cancel();
-    _socket?.close();
+    try {
+      _socket?.close();
+    } catch (_) {}
     _socket = null;
     _setConnected(false);
   }
@@ -81,9 +106,8 @@ class WsSyncService {
   }
 
   Future<void> _openSocket() async {
-    if (_disposed || _baseUrl.isEmpty || _accessToken.isEmpty) return;
+    if (_disposed || _paused || _baseUrl.isEmpty || _accessToken.isEmpty) return;
     _reconnectTimer?.cancel();
-    _heartbeatTimer?.cancel();
     try {
       await _socket?.close();
     } catch (_) {}
@@ -93,7 +117,7 @@ class WsSyncService {
       final wsUrl = _buildWsUrl();
       final socket = await WebSocket.connect(wsUrl)
           .timeout(const Duration(seconds: 12));
-      if (_disposed) {
+      if (_disposed || _paused) {
         await socket.close();
         return;
       }
@@ -101,8 +125,8 @@ class WsSyncService {
       _retryAttempt = 0;
       _setConnected(true);
 
-      // Keepalive ping every 30s
-      socket.pingInterval = const Duration(seconds: 30);
+      // Keepalive ping every 60s to reduce mobile radio wakeups.
+      socket.pingInterval = const Duration(seconds: 60);
 
       socket.listen(
         _handleMessage,
@@ -156,9 +180,12 @@ class WsSyncService {
 
   void _scheduleReconnect() {
     _setConnected(false);
-    if (_disposed) return;
+    if (_disposed || _paused) return;
     _retryAttempt++;
-    final delaySec = (_retryAttempt * 3).clamp(3, 20);
+    // Exponential backoff (5s, 10s, 20s, 40s, 80s, capped at 120s) to avoid
+    // draining mobile battery when off-LAN or server is unreachable.
+    final shift = (_retryAttempt - 1).clamp(0, 5);
+    final delaySec = (5 * (1 << shift)).clamp(5, 120);
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer(Duration(seconds: delaySec), _openSocket);
   }

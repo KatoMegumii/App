@@ -18,13 +18,33 @@ class QingReadRoot extends StatefulWidget {
   State<QingReadRoot> createState() => _QingReadRootState();
 }
 
-class _QingReadRootState extends State<QingReadRoot> {
+class _QingReadRootState extends State<QingReadRoot>
+    with WidgetsBindingObserver {
   final AppState _appState = AppState();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _appState.init();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _appState.wsSync.disconnect();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _appState.pauseBackgroundWork();
+    } else if (state == AppLifecycleState.resumed) {
+      _appState.resumeBackgroundWork();
+    }
   }
 
   @override
