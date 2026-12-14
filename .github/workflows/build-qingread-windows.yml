@@ -44,6 +44,9 @@ jobs:
           $content = $content.Replace('L"qingread"', 'L"\u8F7B\u9605\u8BFB"')
           Set-Content -Path $mainCpp -Value $content -Encoding UTF8
 
+          # Patch FlutterWindow to support hiding native title bar in reader page
+          python "$env:GITHUB_WORKSPACE\.github\scripts\patch_windows_runner.py" "$buildDir"
+
       - name: Analyze & Build Windows Release
         shell: pwsh
         working-directory: C:\qingread_build

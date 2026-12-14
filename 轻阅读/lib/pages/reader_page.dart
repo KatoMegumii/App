@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import '../models/models.dart';
+import '../services/win_window_service.dart';
 import '../state/app_state.dart';
 
 class _PageBlock {
@@ -160,6 +161,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     _useReplaceRule = _book.useReplaceRule;
     _sessionStart = DateTime.now();
     _setImmersive(true);
+    WinWindowService.setTitleBarHidden(true);
     _initReader();
     _loadBookmarks();
   }
@@ -183,6 +185,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     widget.appState.recordReadingTime(book: _book, addedSeconds: elapsed);
     _syncProgressToNas(notifyBookshelf: true);
     _setImmersive(false);
+    WinWindowService.setTitleBarHidden(false);
     _pageController?.dispose();
     _scrollController.dispose();
     _keyboardFocusNode.dispose();
@@ -205,6 +208,10 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape && Platform.isWindows) {
+      _toggleMenu();
+      return KeyEventResult.handled;
+    }
     final isNext = key == LogicalKeyboardKey.arrowRight ||
         key == LogicalKeyboardKey.arrowDown ||
         key == LogicalKeyboardKey.pageDown ||
@@ -1163,6 +1170,9 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
       _showMenu = !_showMenu;
     });
     _setImmersive(!_showMenu);
+    if (_showMenu && Platform.isWindows) {
+      WinWindowService.syncWindowState();
+    }
   }
 
   void _jumpToSlot(int targetSlot) {
@@ -3796,76 +3806,89 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
         elevation: 2,
         child: SafeArea(
           bottom: false,
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              IconButton(
-                icon: const Icon(Icons.arrow_back_rounded),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _book.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                      ),
-                    ),
-                    Text(
-                      _book.originName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
+              if (Platform.isWindows) ...[
+                const _WindowsReaderTitleBar(),
+                Divider(
+                  height: 1,
+                  thickness: 0.5,
+                  color: cs.outlineVariant.withValues(alpha: 0.35),
                 ),
-              ),
-              IconButton(
-                tooltip: '全文搜索',
-                icon: const Icon(Icons.search_rounded),
-                onPressed: () => _showFullTextSearchSheet(),
-              ),
-              IconButton(
-                tooltip: '离线缓存章节',
-                icon: const Icon(Icons.download_for_offline_outlined),
-                onPressed: _showOfflineCacheSheet,
-              ),
-              IconButton(
-                tooltip: '添加云端书签',
-                icon: const Icon(Icons.bookmark_add_outlined),
-                onPressed: _addCurrentBookmark,
-              ),
-              IconButton(
-                tooltip: _useReplaceRule ? '净化替换：已开启' : '净化替换：已关闭',
-                icon: Icon(
-                  _useReplaceRule
-                      ? Icons.auto_fix_high_rounded
-                      : Icons.auto_fix_off_rounded,
-                ),
-                onPressed: () {
-                  setState(() => _useReplaceRule = !_useReplaceRule);
-                  _contentCache.remove(_chapterIndex);
-                  _loadChapter(_chapterIndex);
-                },
-              ),
-              IconButton(
-                tooltip: '换源',
-                icon: const Icon(Icons.swap_horiz_rounded),
-                onPressed: _showChangeSourceSheet,
-              ),
-              IconButton(
-                tooltip: '刷新本章',
-                icon: const Icon(Icons.refresh_rounded),
-                onPressed: () =>
-                    _loadChapter(_chapterIndex, forceRefresh: true),
+              ],
+              Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back_rounded),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _book.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                          ),
+                        ),
+                        Text(
+                          _book.originName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '全文搜索',
+                    icon: const Icon(Icons.search_rounded),
+                    onPressed: () => _showFullTextSearchSheet(),
+                  ),
+                  IconButton(
+                    tooltip: '离线缓存章节',
+                    icon: const Icon(Icons.download_for_offline_outlined),
+                    onPressed: _showOfflineCacheSheet,
+                  ),
+                  IconButton(
+                    tooltip: '添加云端书签',
+                    icon: const Icon(Icons.bookmark_add_outlined),
+                    onPressed: _addCurrentBookmark,
+                  ),
+                  IconButton(
+                    tooltip: _useReplaceRule ? '净化替换：已开启' : '净化替换：已关闭',
+                    icon: Icon(
+                      _useReplaceRule
+                          ? Icons.auto_fix_high_rounded
+                          : Icons.auto_fix_off_rounded,
+                    ),
+                    onPressed: () {
+                      setState(() => _useReplaceRule = !_useReplaceRule);
+                      _contentCache.remove(_chapterIndex);
+                      _loadChapter(_chapterIndex);
+                    },
+                  ),
+                  IconButton(
+                    tooltip: '换源',
+                    icon: const Icon(Icons.swap_horiz_rounded),
+                    onPressed: _showChangeSourceSheet,
+                  ),
+                  IconButton(
+                    tooltip: '刷新本章',
+                    icon: const Icon(Icons.refresh_rounded),
+                    onPressed: () =>
+                        _loadChapter(_chapterIndex, forceRefresh: true),
+                  ),
+                ],
               ),
             ],
           ),
@@ -4820,5 +4843,228 @@ class _FullTextSearchSheetState extends State<_FullTextSearchSheet> {
         ],
       ),
     );
+  }
+}
+
+class _WindowsReaderTitleBar extends StatelessWidget {
+  const _WindowsReaderTitleBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final fg = cs.onSurface.withValues(alpha: 0.85);
+
+    return SizedBox(
+      height: 32,
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onPanStart: (_) => WinWindowService.startDragging(),
+              onDoubleTap: WinWindowService.toggleMaximize,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 10),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(3),
+                      child: Image.asset(
+                        'assets/icon/app_icon.png',
+                        width: 16,
+                        height: 16,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Icon(
+                          Icons.auto_stories_rounded,
+                          size: 16,
+                          color: cs.primary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '轻阅读',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: fg,
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          _WinCaptionButton(
+            tooltip: '最小化',
+            type: _WinCaptionIconType.minimize,
+            color: fg,
+            onPressed: WinWindowService.minimize,
+          ),
+          ValueListenableBuilder<bool>(
+            valueListenable: WinWindowService.isMaximized,
+            builder: (_, maximized, __) {
+              return _WinCaptionButton(
+                tooltip: maximized ? '向下还原' : '最大化',
+                type: maximized
+                    ? _WinCaptionIconType.restore
+                    : _WinCaptionIconType.maximize,
+                color: fg,
+                onPressed: WinWindowService.toggleMaximize,
+              );
+            },
+          ),
+          _WinCaptionButton(
+            tooltip: '关闭',
+            type: _WinCaptionIconType.close,
+            color: fg,
+            isClose: true,
+            onPressed: WinWindowService.close,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+enum _WinCaptionIconType { minimize, maximize, restore, close }
+
+class _WinCaptionButton extends StatefulWidget {
+  final String tooltip;
+  final _WinCaptionIconType type;
+  final Color color;
+  final bool isClose;
+  final VoidCallback onPressed;
+
+  const _WinCaptionButton({
+    required this.tooltip,
+    required this.type,
+    required this.color,
+    required this.onPressed,
+    this.isClose = false,
+  });
+
+  @override
+  State<_WinCaptionButton> createState() => _WinCaptionButtonState();
+}
+
+class _WinCaptionButtonState extends State<_WinCaptionButton> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    Color bg = Colors.transparent;
+    Color iconColor = widget.color;
+
+    if (widget.isClose) {
+      if (_pressed) {
+        bg = const Color(0xFFB22417);
+        iconColor = Colors.white;
+      } else if (_hovered) {
+        bg = const Color(0xFFC42B1C);
+        iconColor = Colors.white;
+      }
+    } else {
+      if (_pressed) {
+        bg = cs.onSurface.withValues(alpha: 0.14);
+      } else if (_hovered) {
+        bg = cs.onSurface.withValues(alpha: 0.08);
+      }
+    }
+
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 500),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.basic,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() {
+          _hovered = false;
+          _pressed = false;
+        }),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          onTap: widget.onPressed,
+          child: Container(
+            width: 46,
+            height: 32,
+            color: bg,
+            alignment: Alignment.center,
+            child: CustomPaint(
+              size: const Size(10, 10),
+              painter: _WinCaptionIconPainter(
+                type: widget.type,
+                color: iconColor,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WinCaptionIconPainter extends CustomPainter {
+  final _WinCaptionIconType type;
+  final Color color;
+
+  const _WinCaptionIconPainter({
+    required this.type,
+    required this.color,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.0
+      ..style = PaintingStyle.stroke
+      ..isAntiAlias = type == _WinCaptionIconType.close;
+
+    switch (type) {
+      case _WinCaptionIconType.minimize:
+        final y = (size.height / 2).floorToDouble() + 0.5;
+        canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+      case _WinCaptionIconType.maximize:
+        canvas.drawRect(
+          Rect.fromLTRB(0.5, 0.5, size.width - 0.5, size.height - 0.5),
+          paint,
+        );
+      case _WinCaptionIconType.restore:
+        // Front square (bottom-left)
+        canvas.drawRect(
+          Rect.fromLTRB(0.5, 2.5, size.width - 2.5, size.height - 0.5),
+          paint,
+        );
+        // Back square visible L-shape (top-right)
+        final path = Path()
+          ..moveTo(2.5, 2.5)
+          ..lineTo(2.5, 0.5)
+          ..lineTo(size.width - 0.5, 0.5)
+          ..lineTo(size.width - 0.5, size.height - 2.5)
+          ..lineTo(size.width - 2.5, size.height - 2.5);
+        canvas.drawPath(path, paint);
+      case _WinCaptionIconType.close:
+        canvas.drawLine(
+          const Offset(0.5, 0.5),
+          Offset(size.width - 0.5, size.height - 0.5),
+          paint,
+        );
+        canvas.drawLine(
+          Offset(size.width - 0.5, 0.5),
+          Offset(0.5, size.height - 0.5),
+          paint,
+        );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _WinCaptionIconPainter oldDelegate) {
+    return oldDelegate.type != type || oldDelegate.color != color;
   }
 }
