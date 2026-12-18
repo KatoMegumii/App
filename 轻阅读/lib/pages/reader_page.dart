@@ -146,7 +146,6 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
   int _chapterLoadEpoch = 0;
 
   Size _lastBodySize = Size.zero;
-  int _lastSettingsHash = 0;
 
   @override
   void initState() {
@@ -407,7 +406,6 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
       _rawText = text;
       _totalBodyChars = _extractParagraphs(_rawText)
           .fold<int>(0, (sum, p) => sum + p.length);
-      _lastSettingsHash = 0;
       _lastLayoutHash = 0;
       _pages = [];
       _pageStream.clear();
@@ -1084,11 +1082,6 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     final settings = widget.appState.readerSettings;
     _lastBodySize = bodySize;
     _lastLayoutHash = _computeLayoutHash(bodySize, settings);
-    _lastSettingsHash = Object.hash(
-      _lastLayoutHash,
-      _rawText.hashCode,
-      _currentChapterTitle.hashCode,
-    );
 
     final result = _paginateRawText(
       rawText: _rawText,
