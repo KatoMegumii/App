@@ -23,7 +23,7 @@ on:
 jobs:
   build-android:
     name: Build Android APK
-    if: github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'android')
+    if: github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'android'
     runs-on: ubuntu-latest
 
     steps:

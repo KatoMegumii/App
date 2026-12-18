@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
 import 'package:http/http.dart' as http;
 import '../models/models.dart';
 
@@ -601,28 +603,120 @@ class ReadApiService {
     });
   }
 
+  String _sanitizeUploadFileName(
+    String rawName, {
+    bool normalizeBookExtension = false,
+  }) {
+    var name = rawName.replaceAll('\\', '/').split('/').last.trim();
+    name = name.replaceAll(RegExp(r'[\r\n"]'), '_');
+    if (name.isEmpty) {
+      name = normalizeBookExtension ? 'book.txt' : 'file.bin';
+    }
+    if (normalizeBookExtension) {
+      final lower = name.toLowerCase();
+      if (lower.endsWith('.txt')) {
+        name = '${name.substring(0, name.length - 4)}.txt';
+      } else if (lower.endsWith('.epub')) {
+        name = '${name.substring(0, name.length - 5)}.epub';
+      }
+    }
+    return name;
+  }
+
+  Future<dynamic> _postMultipartFile({
+    required String baseUrl,
+    required String path,
+    required Map<String, String> query,
+    required String fieldName,
+    required String fileName,
+    required List<int> bytes,
+    String contentType = 'application/octet-stream',
+    Duration timeout = const Duration(seconds: 90),
+  }) async {
+    final uri = _buildUri(baseUrl, path, query);
+    final rand = Random();
+    final boundary =
+        '----QingReadBoundary${DateTime.now().microsecondsSinceEpoch}${rand.nextInt(1 << 30).toRadixString(36)}';
+
+    // Use standard Title-Case MIME part headers (Content-Disposition / Content-Type).
+    // package:http's MultipartRequest emits lowercase "content-disposition",
+    // which strict reverse proxies / WAFs (e.g. Lucky) reject with HTTP 400 and
+    // immediately reset the TCP connection mid-upload.
+    final partHeader = utf8.encode(
+      '--$boundary\r\n'
+      'Content-Disposition: form-data; name="$fieldName"; filename="$fileName"\r\n'
+      'Content-Type: $contentType\r\n'
+      '\r\n',
+    );
+    final partFooter = utf8.encode('\r\n--$boundary--\r\n');
+    final totalLength = partHeader.length + bytes.length + partFooter.length;
+
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 25);
+
+    try {
+      final request = await client.postUrl(uri).timeout(timeout);
+      request.headers.set(
+        'Content-Type',
+        'multipart/form-data; boundary=$boundary',
+        preserveHeaderCase: true,
+      );
+      request.contentLength = totalLength;
+      request.add(partHeader);
+
+      const chunkSize = 64 * 1024;
+      for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+        final end = (offset + chunkSize < bytes.length)
+            ? offset + chunkSize
+            : bytes.length;
+        request.add(bytes.sublist(offset, end));
+        if (offset % (512 * 1024) == 0) {
+          await request.flush().timeout(timeout);
+        }
+      }
+      request.add(partFooter);
+
+      final response = await request.close().timeout(timeout);
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in response.timeout(timeout)) {
+        builder.add(chunk);
+      }
+      final respBytes = builder.takeBytes();
+      if (response.statusCode == 413) {
+        throw ApiException('文件过大，超过服务器上传限制 (HTTP 413)');
+      }
+      final httpResp = http.Response.bytes(respBytes, response.statusCode);
+      return _parseJsonResponse(httpResp);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<Map<String, dynamic>> uploadLocalBook({
     required String baseUrl,
     required String accessToken,
     required String fileName,
     required List<int> bytes,
   }) async {
-    final uri = _buildUri(baseUrl, '/importBookPreview', {
-      'accessToken': accessToken,
-    });
-    final request = http.MultipartRequest('POST', uri);
-    request.files.add(
-      http.MultipartFile.fromBytes(
-        'file',
-        bytes,
-        filename: fileName,
-      ),
+    final safeName = _sanitizeUploadFileName(
+      fileName,
+      normalizeBookExtension: true,
     );
-    final streamed = await _client
-        .send(request)
-        .timeout(const Duration(seconds: 90));
-    final response = await http.Response.fromStream(streamed);
-    final data = _parseJsonResponse(response);
+    final contentType = safeName.endsWith('.txt')
+        ? 'text/plain; charset=utf-8'
+        : (safeName.endsWith('.epub')
+            ? 'application/epub+zip'
+            : 'application/octet-stream');
+    final data = await _postMultipartFile(
+      baseUrl: baseUrl,
+      path: '/importBookPreview',
+      query: {'accessToken': accessToken},
+      fieldName: 'file',
+      fileName: safeName,
+      bytes: bytes,
+      contentType: contentType,
+      timeout: const Duration(seconds: 180),
+    );
     if (data is Map<String, dynamic>) {
       return data;
     }
@@ -648,22 +742,16 @@ class ReadApiService {
     required String fileName,
     required List<int> bytes,
   }) async {
-    final uri = _buildUri(baseUrl, '/uploadimage', {
-      'accessToken': accessToken,
-    });
-    final request = http.MultipartRequest('POST', uri);
-    request.files.add(
-      http.MultipartFile.fromBytes(
-        'file',
-        bytes,
-        filename: fileName,
-      ),
+    final safeName = _sanitizeUploadFileName(fileName);
+    final data = await _postMultipartFile(
+      baseUrl: baseUrl,
+      path: '/uploadimage',
+      query: {'accessToken': accessToken},
+      fieldName: 'file',
+      fileName: safeName,
+      bytes: bytes,
+      timeout: const Duration(seconds: 45),
     );
-    final streamed = await _client
-        .send(request)
-        .timeout(const Duration(seconds: 30));
-    final response = await http.Response.fromStream(streamed);
-    final data = _parseJsonResponse(response);
     var url = (data ?? '').toString().trim();
     if (url.startsWith('http//assets/')) {
       url = '${normalizeBaseUrl(baseUrl)}/${url.substring('http//'.length)}';
@@ -677,22 +765,16 @@ class ReadApiService {
     required String fileName,
     required List<int> bytes,
   }) async {
-    final uri = _buildUri(baseUrl, '/uploadimage', {
-      'accessToken': accessToken,
-    });
-    final request = http.MultipartRequest('POST', uri);
-    request.files.add(
-      http.MultipartFile.fromBytes(
-        'file',
-        bytes,
-        filename: fileName,
-      ),
+    final safeName = _sanitizeUploadFileName(fileName);
+    final data = await _postMultipartFile(
+      baseUrl: baseUrl,
+      path: '/uploadimage',
+      query: {'accessToken': accessToken},
+      fieldName: 'file',
+      fileName: safeName,
+      bytes: bytes,
+      timeout: const Duration(seconds: 180),
     );
-    final streamed = await _client
-        .send(request)
-        .timeout(const Duration(seconds: 120));
-    final response = await http.Response.fromStream(streamed);
-    final data = _parseJsonResponse(response);
     var url = (data ?? '').toString().trim();
     if (url.startsWith('http//assets/')) {
       return url.substring('http//'.length);

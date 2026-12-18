@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../models/models.dart';
@@ -130,13 +131,15 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
       );
       if (result == null || result.files.isEmpty) return;
       final file = result.files.first;
-      if (file.bytes == null) return;
+      final bytes = file.bytes ??
+          (file.path != null ? await File(file.path!).readAsBytes() : null);
+      if (bytes == null) return;
       setState(() => _uploadingCover = true);
       final uploadedUrl = await widget.appState.api.uploadCoverImage(
         baseUrl: s.baseUrl,
         accessToken: s.accessToken,
         fileName: file.name,
-        bytes: file.bytes!,
+        bytes: bytes,
       );
       if (mounted && uploadedUrl.isNotEmpty) {
         setState(() {
