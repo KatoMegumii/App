@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -146,6 +147,9 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
   int _chapterLoadEpoch = 0;
 
   Size _lastBodySize = Size.zero;
+  DateTime _lastWheelTurnTime = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastWheelEventTime = DateTime.fromMillisecondsSinceEpoch(0);
+  double _wheelDeltaAccum = 0.0;
 
   @override
   void initState() {
@@ -196,6 +200,44 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     _contentCache[index] = text;
     while (_contentCache.length > _maxMemoryCachedChapters) {
       _contentCache.remove(_contentCache.keys.first);
+    }
+  }
+
+  void _onReaderPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    if (_loading || _showMenu || _hasActiveSelection) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (widget.appState.readerSettings.isScrollMode) return;
+
+    final dy = event.scrollDelta.dy;
+    if (dy == 0) return;
+
+    final now = DateTime.now();
+    final cooldownMs =
+        widget.appState.readerSettings.pageTurnMode == PageTurnMode.none
+            ? 100
+            : 180;
+    if (now.difference(_lastWheelTurnTime).inMilliseconds < cooldownMs) {
+      _wheelDeltaAccum = 0.0;
+      return;
+    }
+
+    if (now.difference(_lastWheelEventTime).inMilliseconds > 300 ||
+        (_wheelDeltaAccum != 0.0 && (_wheelDeltaAccum > 0) != (dy > 0))) {
+      _wheelDeltaAccum = 0.0;
+    }
+    _lastWheelEventTime = now;
+    _wheelDeltaAccum += dy;
+
+    if (_wheelDeltaAccum.abs() < 36.0) return;
+    final isNext = _wheelDeltaAccum > 0;
+    _wheelDeltaAccum = 0.0;
+    _lastWheelTurnTime = now;
+
+    if (isNext) {
+      _nextPage();
+    } else {
+      _prevPage();
     }
   }
 
@@ -3536,6 +3578,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
         );
         return Listener(
           behavior: HitTestBehavior.translucent,
+          onPointerSignal: _onReaderPointerSignal,
           onPointerDown: _onReaderPointerDown,
           onPointerMove: _onReaderPointerMove,
           onPointerCancel: _onReaderPointerCancel,
