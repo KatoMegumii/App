@@ -425,6 +425,10 @@ class AppState extends ChangeNotifier {
       addToShelf: addToShelf,
     );
     if (addToShelf) {
+      if (!bookshelf.any((b) => b.bookUrl == opened.book.bookUrl)) {
+        bookshelf = [opened.book, ...bookshelf];
+        notifyListeners();
+      }
       unawaited(refreshAll());
     }
     return opened.book;

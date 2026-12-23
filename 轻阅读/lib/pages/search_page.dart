@@ -492,7 +492,7 @@ class _SearchPageState extends State<SearchPage> {
                       try {
                         final book = await widget.appState.openNasWarehouseItem(
                           it.path,
-                          addToShelf: true,
+                          addToShelf: false,
                         );
                         if (!mounted) return;
                         await Navigator.of(context).push(

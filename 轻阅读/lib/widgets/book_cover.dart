@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../services/cover_cache_service.dart';
 
@@ -166,22 +167,49 @@ class _BookCoverState extends State<BookCover> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (_cachedFile != null && !_failed)
-              Image.file(
-                _cachedFile!,
-                width: widget.width,
-                height: widget.height,
-                fit: BoxFit.cover,
-                filterQuality: FilterQuality.high,
-                isAntiAlias: true,
-                gaplessPlayback: true,
-                cacheWidth: decodeWidth,
-                errorBuilder: (_, __, ___) => _ClothFallbackCover(
-                  title: widget.title,
-                  author: widget.author,
+            if (_cachedFile != null && !_failed) ...[
+              // Softly blurred self-color backdrop so non-0.72 covers (3:4, 1:1,
+              // wide manga, etc.) display 100% uncropped without harsh side bars.
+              Positioned.fill(
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                  child: Transform.scale(
+                    scale: 1.16,
+                    child: Image.file(
+                      _cachedFile!,
+                      fit: BoxFit.cover,
+                      cacheWidth: 96,
+                      filterQuality: FilterQuality.low,
+                      gaplessPlayback: true,
+                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                    ),
+                  ),
                 ),
-              )
-            else
+              ),
+              Positioned.fill(
+                child: ColoredBox(
+                  color: (isDark ? Colors.black : Colors.white)
+                      .withValues(alpha: 0.14),
+                ),
+              ),
+              Positioned.fill(
+                child: Image.file(
+                  _cachedFile!,
+                  width: widget.width,
+                  height: widget.height,
+                  fit: BoxFit.contain,
+                  alignment: Alignment.center,
+                  filterQuality: FilterQuality.high,
+                  isAntiAlias: true,
+                  gaplessPlayback: true,
+                  cacheWidth: decodeWidth,
+                  errorBuilder: (_, __, ___) => _ClothFallbackCover(
+                    title: widget.title,
+                    author: widget.author,
+                  ),
+                ),
+              ),
+            ] else
               _ClothFallbackCover(
                 title: widget.title,
                 author: widget.author,

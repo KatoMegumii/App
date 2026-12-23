@@ -76,18 +76,29 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
     }
   }
 
-  Future<void> _openItem(NasLibraryItem item) async {
+  bool _isItemInShelf(NasLibraryItem item) {
+    return item.inShelf || widget.appState.isInBookshelf(item.bookUrl);
+  }
+
+  Future<void> _openItem(
+    NasLibraryItem item, {
+    bool addToShelf = false,
+  }) async {
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(
       SnackBar(
-        content: Text('正在打开《${item.displayTitle}》…'),
+        content: Text(
+          addToShelf
+              ? '正在加入书架并打开《${item.displayTitle}》…'
+              : '正在打开《${item.displayTitle}》…',
+        ),
         duration: const Duration(milliseconds: 1200),
       ),
     );
     try {
       final book = await widget.appState.openNasWarehouseItem(
         item.path,
-        addToShelf: true,
+        addToShelf: addToShelf,
       );
       if (!mounted) return;
       await Navigator.of(context).push(
@@ -99,6 +110,244 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
     } catch (e) {
       if (!mounted) return;
       messenger.showSnackBar(SnackBar(content: Text('打开失败：$e')));
+    }
+  }
+
+  Future<void> _addToShelfOnly(NasLibraryItem item) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await widget.appState.openNasWarehouseItem(
+        item.path,
+        addToShelf: true,
+      );
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text('已将《${item.displayTitle}》加入我的书架')),
+      );
+      unawaited(_loadPath(_currentPath));
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('加入书架失败：$e')));
+    }
+  }
+
+  void _showBookPreviewSheet(NasLibraryItem item) {
+    final coverUrl = item.coverUrl.isNotEmpty
+        ? widget.appState.resolveCover(item.coverUrl)
+        : '';
+    final inShelf = _isItemInShelf(item);
+    final sizeLabel = _formatSize(item.size);
+    final metaParts = <String>[
+      item.formatBadge,
+      if (item.isDir)
+        item.subMangaChapters > 0
+            ? '${item.subMangaChapters} 话'
+            : '${item.directImageCount} 页'
+      else if (sizeLabel.isNotEmpty)
+        sizeLabel,
+      if (inShelf && item.totalChapterNum > 0)
+        '已读 ${item.durChapterIndex + 1}/${item.totalChapterNum} 章',
+    ];
+
+    Widget buildContent(BuildContext ctx) {
+      final p = StudioPalette.of(ctx);
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                BookCover(
+                  imageUrl: coverUrl,
+                  title: item.displayTitle,
+                  author: item.author.isNotEmpty ? item.author : sizeLabel,
+                  width: 92,
+                  height: 128,
+                  borderRadius: 10,
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.displayTitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: p.ink,
+                          height: 1.25,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      if (item.author.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(
+                            item.author,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 13.5, color: p.ink2),
+                          ),
+                        ),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: inShelf ? p.sageSoft : p.surfaceSoft,
+                              borderRadius: BorderRadius.circular(99),
+                              border: Border.all(
+                                color: inShelf
+                                    ? p.sage.withValues(alpha: 0.35)
+                                    : p.border,
+                              ),
+                            ),
+                            child: Text(
+                              inShelf ? '已在书架' : '未加入书架',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: inShelf ? p.sage : p.ink3,
+                              ),
+                            ),
+                          ),
+                          for (final part in metaParts)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: p.surfaceSoft,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                part,
+                                style: TextStyle(fontSize: 11.5, color: p.ink2),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'NAS 路径：${item.path}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: p.ink3),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: p.surfaceSoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                item.intro.trim().isNotEmpty
+                    ? item.intro.trim()
+                    : (inShelf
+                        ? '本书已在你的书架中，点下方即可继续上次进度阅读。'
+                        : '点「仅试读」可先翻看内容而不加入书架；确认想收进书架时点「加入书架」即可。'),
+                maxLines: 5,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: p.ink2, height: 1.45),
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (inShelf) ...[
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _openItem(item, addToShelf: false);
+                },
+                icon: const Icon(Icons.auto_stories_rounded, size: 18),
+                label: const Text('继续阅读'),
+              ),
+              if (item.isDir) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _loadPath(item.path);
+                  },
+                  icon: const Icon(Icons.folder_open_rounded, size: 18),
+                  label: const Text('进入目录查看子文件'),
+                ),
+              ],
+            ] else ...[
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _openItem(item, addToShelf: true);
+                },
+                icon: const Icon(Icons.library_add_rounded, size: 18),
+                label: const Text('加入书架并阅读'),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _addToShelfOnly(item);
+                      },
+                      icon: const Icon(Icons.bookmark_add_outlined, size: 17),
+                      label: const Text('仅加入书架'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _openItem(item, addToShelf: false);
+                      },
+                      icon: const Icon(Icons.visibility_outlined, size: 17),
+                      label: const Text('仅试读'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    if (MediaQuery.sizeOf(context).width >= 720) {
+      showDialog(
+        context: context,
+        builder: (ctx) => Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: buildContent(ctx),
+          ),
+        ),
+      );
+    } else {
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(child: buildContent(ctx)),
+      );
     }
   }
 
@@ -121,7 +370,7 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
           targetDir: _currentPath,
           filePath: p,
           fileName: f.name,
-          addToShelf: true,
+          addToShelf: false,
         );
         okCount++;
       } catch (e) {
@@ -394,7 +643,7 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
                   ),
                   if (_listing.selfIsManga && _currentPath.isNotEmpty)
                     FilledButton.tonalIcon(
-                      onPressed: () => _openItem(NasLibraryItem(
+                      onPressed: () => _showBookPreviewSheet(NasLibraryItem(
                         name: parts.last,
                         path: _currentPath,
                         bookUrl: 'nas://$_currentPath',
@@ -500,27 +749,48 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.ink3),
                 ),
                 const SizedBox(height: 12),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: cols,
-                    crossAxisSpacing: 14,
-                    mainAxisSpacing: 18,
-                    childAspectRatio: 0.56,
-                  ),
-                  itemCount: readable.length,
-                  itemBuilder: (ctx, i) {
-                    final item = readable[i];
-                    final coverUrl = item.coverUrl.isNotEmpty
-                        ? widget.appState.resolveCover(item.coverUrl)
-                        : '';
-                    return _NasGridCard(
-                      item: item,
-                      coverUrl: coverUrl,
-                      sizeLabel: _formatSize(item.size),
-                      onTap: () => _openItem(item),
-                      onActions: () => _showItemActions(item),
+                LayoutBuilder(
+                  builder: (ctx, constraints) {
+                    const crossSpacing = 14.0;
+                    const coverAspect = 0.72;
+                    final textScale = MediaQuery.textScalerOf(ctx)
+                        .scale(1.0)
+                        .clamp(1.0, 1.35);
+                    final titleBoxHeight = 36.0 * textScale;
+                    final metaHeight = 18.0 * textScale;
+                    final cardWidth = ((constraints.maxWidth -
+                                crossSpacing * (cols - 1)) /
+                            cols)
+                        .clamp(60.0, 400.0);
+                    final coverHeight = cardWidth / coverAspect;
+                    final cellExtent =
+                        coverHeight + 8 + titleBoxHeight + 4 + metaHeight;
+
+                    return GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: cols,
+                        crossAxisSpacing: crossSpacing,
+                        mainAxisSpacing: 18,
+                        mainAxisExtent: cellExtent,
+                      ),
+                      itemCount: readable.length,
+                      itemBuilder: (ctx, i) {
+                        final item = readable[i];
+                        final coverUrl = item.coverUrl.isNotEmpty
+                            ? widget.appState.resolveCover(item.coverUrl)
+                            : '';
+                        return _NasGridCard(
+                          item: item,
+                          inShelf: _isItemInShelf(item),
+                          coverUrl: coverUrl,
+                          sizeLabel: _formatSize(item.size),
+                          titleBoxHeight: titleBoxHeight,
+                          onTap: () => _showBookPreviewSheet(item),
+                          onActions: () => _showItemActions(item),
+                        );
+                      },
                     );
                   },
                 ),
@@ -560,20 +830,48 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
   }
 
   void _showItemActions(NasLibraryItem item) {
+    final inShelf = _isItemInShelf(item);
     showModalBottomSheet(
       context: context,
+      showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: const Icon(Icons.auto_stories_rounded),
-              title: const Text('立即打开阅读（加入书架）'),
+              leading: const Icon(Icons.info_outline_rounded),
+              title: const Text('查看简介与操作'),
               onTap: () {
                 Navigator.pop(ctx);
-                _openItem(item);
+                _showBookPreviewSheet(item);
               },
             ),
+            if (!inShelf) ...[
+              ListTile(
+                leading: const Icon(Icons.library_add_rounded),
+                title: const Text('加入我的书架'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _addToShelfOnly(item);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.visibility_outlined),
+                title: const Text('仅试读（不加入书架）'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openItem(item, addToShelf: false);
+                },
+              ),
+            ] else
+              ListTile(
+                leading: const Icon(Icons.auto_stories_rounded),
+                title: const Text('继续阅读（已在书架）'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openItem(item, addToShelf: false);
+                },
+              ),
             if (item.isDir)
               ListTile(
                 leading: const Icon(Icons.folder_open_rounded),
@@ -603,15 +901,19 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
 
 class _NasGridCard extends StatefulWidget {
   final NasLibraryItem item;
+  final bool inShelf;
   final String coverUrl;
   final String sizeLabel;
+  final double titleBoxHeight;
   final VoidCallback onTap;
   final VoidCallback onActions;
 
   const _NasGridCard({
     required this.item,
+    required this.inShelf,
     required this.coverUrl,
     required this.sizeLabel,
+    required this.titleBoxHeight,
     required this.onTap,
     required this.onActions,
   });
@@ -627,6 +929,7 @@ class _NasGridCardState extends State<_NasGridCard> {
   Widget build(BuildContext context) {
     final p = StudioPalette.of(context);
     final item = widget.item;
+    final inShelf = widget.inShelf;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -638,7 +941,8 @@ class _NasGridCardState extends State<_NasGridCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
+            AspectRatio(
+              aspectRatio: 0.72,
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 160),
                 curve: Curves.easeOutCubic,
@@ -655,7 +959,7 @@ class _NasGridCardState extends State<_NasGridCard> {
                             : widget.sizeLabel,
                         width: box.maxWidth,
                         height: box.maxHeight,
-                        progress: item.inShelf && item.totalChapterNum > 0
+                        progress: inShelf && item.totalChapterNum > 0
                             ? ((item.durChapterIndex + 1) /
                                 item.totalChapterNum)
                             : null,
@@ -694,18 +998,21 @@ class _NasGridCardState extends State<_NasGridCard> {
               ),
             ),
             const SizedBox(height: 8),
-            Text(
-              item.displayTitle,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: _hovered ? p.accent : p.ink,
-                height: 1.25,
+            SizedBox(
+              height: widget.titleBoxHeight,
+              child: Text(
+                item.displayTitle,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: _hovered ? p.accent : p.ink,
+                  height: 1.25,
+                ),
               ),
             ),
-            const SizedBox(height: 3),
+            const SizedBox(height: 4),
             Row(
               children: [
                 BookOriginDot(
@@ -718,12 +1025,12 @@ class _NasGridCardState extends State<_NasGridCard> {
                 const SizedBox(width: 5),
                 Expanded(
                   child: Text(
-                    '${item.formatBadge} · ${item.inShelf ? "已在书架" : (item.isDir ? (item.subMangaChapters > 0 ? "${item.subMangaChapters} 话" : "${item.directImageCount} 页") : widget.sizeLabel)}',
+                    '${item.formatBadge} · ${inShelf ? "已在书架" : (item.isDir ? (item.subMangaChapters > 0 ? "${item.subMangaChapters} 话" : "${item.directImageCount} 页") : widget.sizeLabel)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 11,
-                      color: item.inShelf ? p.sage : p.ink3,
+                      color: inShelf ? p.sage : p.ink3,
                     ),
                   ),
                 ),

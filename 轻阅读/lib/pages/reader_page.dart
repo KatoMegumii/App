@@ -941,6 +941,8 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     }
     final s = widget.appState.server;
     if (!s.isValid) return;
+    // Previewing a book not yet in bookshelf should not write shelf progress.
+    if (!widget.appState.isInBookshelf(_book.bookUrl)) return;
     final title = _currentChapterTitle;
     final ratio = _currentProgressRatio;
 
@@ -4063,6 +4065,44 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
                     icon: const Icon(Icons.search_rounded),
                     onPressed: () => _showFullTextSearchSheet(),
                   ),
+                  if (!widget.appState.isInBookshelf(_book.bookUrl))
+                    IconButton(
+                      tooltip: '加入书架',
+                      icon: const Icon(Icons.library_add_outlined),
+                      onPressed: () async {
+                        try {
+                          if (_book.isNasWarehouse) {
+                            final relPath =
+                                _book.bookUrl.substring('nas://'.length);
+                            final saved = await widget.appState
+                                .openNasWarehouseItem(
+                              relPath,
+                              addToShelf: true,
+                            );
+                            if (mounted) {
+                              setState(() => _book = saved);
+                            }
+                          } else {
+                            await widget.appState.addBookToShelf(_book);
+                            if (mounted) setState(() {});
+                          }
+                          await _syncProgressToNas(notifyBookshelf: true);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('已将《${_book.name}》加入书架'),
+                              ),
+                            );
+                          }
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('加入书架失败：$e')),
+                            );
+                          }
+                        }
+                      },
+                    ),
                   IconButton(
                     tooltip: '离线缓存章节',
                     icon: const Icon(Icons.download_for_offline_outlined),

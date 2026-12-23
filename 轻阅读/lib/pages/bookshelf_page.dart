@@ -1273,6 +1273,19 @@ class _BookshelfPageState extends State<BookshelfPage> {
             effectiveCols = state.gridColumns;
           }
           final hPad = width >= 900 ? 24.0 : 16.0;
+          const crossSpacing = 16.0;
+          const coverAspect = 0.72;
+          final textScale =
+              MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35);
+          final titleBoxHeight = 36.0 * textScale;
+          final metaHeight = 18.0 * textScale;
+          final cardWidth =
+              ((width - hPad * 2 - crossSpacing * (effectiveCols - 1)) /
+                      effectiveCols)
+                  .clamp(60.0, 400.0);
+          final coverHeight = cardWidth / coverAspect;
+          final cellExtent = coverHeight + 8 + titleBoxHeight + 4 + metaHeight;
+
           return CustomScrollView(
             slivers: [
               if (hero != null) SliverToBoxAdapter(child: _buildHeroCard(hero)),
@@ -1281,9 +1294,9 @@ class _BookshelfPageState extends State<BookshelfPage> {
                 sliver: SliverGrid(
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: effectiveCols,
-                    mainAxisSpacing: 20,
-                    crossAxisSpacing: 18,
-                    childAspectRatio: effectiveCols >= 4 ? 0.55 : 0.57,
+                    mainAxisSpacing: 18,
+                    crossAxisSpacing: crossSpacing,
+                    mainAxisExtent: cellExtent,
                   ),
                   delegate: SliverChildBuilderDelegate(
                     (_, index) {
@@ -1292,6 +1305,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                         book: book,
                         isPinned: state.isPinned(book.bookUrl),
                         coverUrl: state.resolveCover(book.coverUrl),
+                        titleBoxHeight: titleBoxHeight,
                         onTap: () => _openReader(book),
                         onLongPress: Platform.isWindows
                             ? null
@@ -1348,6 +1362,7 @@ class _GridBookCard extends StatefulWidget {
   final BookItem book;
   final bool isPinned;
   final String coverUrl;
+  final double titleBoxHeight;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final GestureTapDownCallback? onSecondaryTapDown;
@@ -1357,6 +1372,7 @@ class _GridBookCard extends StatefulWidget {
     required this.book,
     required this.isPinned,
     required this.coverUrl,
+    required this.titleBoxHeight,
     required this.onTap,
     required this.onLongPress,
     this.onSecondaryTapDown,
@@ -1391,7 +1407,8 @@ class _GridBookCardState extends State<_GridBookCard> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
+              AspectRatio(
+                aspectRatio: 0.72,
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
                   curve: Curves.easeOutCubic,
@@ -1446,34 +1463,37 @@ class _GridBookCardState extends State<_GridBookCard> {
                 ),
               ),
               const SizedBox(height: 8),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (widget.isPinned) ...[
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2, right: 3),
-                      child: Icon(
-                        Icons.push_pin_rounded,
-                        size: 12,
-                        color: p.accent,
+              SizedBox(
+                height: widget.titleBoxHeight,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (widget.isPinned) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2, right: 3),
+                        child: Icon(
+                          Icons.push_pin_rounded,
+                          size: 12,
+                          color: p.accent,
+                        ),
+                      ),
+                    ],
+                    Expanded(
+                      child: Text(
+                        book.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: _hovered ? p.accent : p.ink,
+                              height: 1.25,
+                            ),
                       ),
                     ),
                   ],
-                  Expanded(
-                    child: Text(
-                      book.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: _hovered ? p.accent : p.ink,
-                            height: 1.25,
-                          ),
-                    ),
-                  ),
-                ],
+                ),
               ),
-              const SizedBox(height: 3),
+              const SizedBox(height: 4),
               Row(
                 children: [
                   BookOriginDot(
