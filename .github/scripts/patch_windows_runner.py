@@ -360,7 +360,7 @@ void FlutterWindow::SetTitleBarHidden(bool hidden) {
                RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
 }
 
-\1
+__MSG_ANCHOR__
   if (message == WM_GETMINMAXINFO && lparam != 0) {
     auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
     mmi->ptMinTrackSize.x = 480;
@@ -425,7 +425,11 @@ void FlutterWindow::SetTitleBarHidden(bool hidden) {
               wparam == static_cast<WPARAM>(SIZE_MAXIMIZED)));
     }
   }"""
-        text = msg_pattern.sub(helper_and_handler, text, count=1)
+        text = msg_pattern.sub(
+            lambda m: helper_and_handler.replace("__MSG_ANCHOR__", m.group(1), 1),
+            text,
+            count=1,
+        )
 
     path.write_text(text, encoding="utf-8")
 
