@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Patch generated Flutter Windows runner files to provide a seamless frameless
-Windows 11/10 window (hidden native white title bar by default, DWM rounded
-corners & dynamic dark/border/caption sync, top-edge resize hit-testing, and
-minimize/maximize/close/drag MethodChannel controls)."""
+"""Patch generated Flutter Windows runner files to provide:
+1. Seamless frameless Windows 11/10 window (hidden native white title bar by
+   default, DWM rounded corners & dynamic dark/border/caption sync, top-edge
+   resize hit-testing, and minimize/maximize/close/drag MethodChannel controls).
+2. Automatic persistence & zero-flicker restoration of window size, position,
+   and maximized state via HKCU\\Software\\KatoMegumii\\QingRead\\Window
+   (multi-monitor safe, survives portable EXE upgrades)."""
 
 import pathlib
 import re
@@ -34,9 +37,14 @@ def patch_flutter_window_h(path: pathlib.Path) -> None:
             member_anchor
             + "\n\n  void SetTitleBarHidden(bool hidden);\n"
             + "  void ApplyDwmAppearance(bool is_dark, uint32_t bg_colorref, uint32_t border_colorref);\n"
+            + "  void RestoreWindowPlacement();\n"
+            + "  void SaveWindowPlacement();\n"
             + "  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>\n"
             + "      window_channel_;\n"
-            + "  bool hide_title_bar_ = true;",
+            + "  bool hide_title_bar_ = true;\n"
+            + "  bool pending_restore_maximized_ = false;\n"
+            + "  bool placement_restored_ = false;\n"
+            + "  RECT last_normal_rect_{0, 0, 0, 0};",
             1,
         )
 
@@ -53,7 +61,7 @@ def patch_flutter_window_cpp(path: pathlib.Path) -> None:
         text = text.replace(
             inc_anchor,
             inc_anchor
-            + "\n\n#include <flutter/standard_method_codec.h>\n#include <windowsx.h>\n#include <cstdint>\n#include <variant>",
+            + "\n\n#include <flutter/standard_method_codec.h>\n#include <windowsx.h>\n#include <algorithm>\n#include <cstdint>\n#include <variant>",
             1,
         )
 
@@ -62,6 +70,9 @@ def patch_flutter_window_cpp(path: pathlib.Path) -> None:
         raise RuntimeError(f"Anchor not found in {path}: {reg_anchor}")
     if "com.katomegumii.qingread/window" not in text:
         channel_setup = """RegisterPlugins(flutter_controller_->engine());
+
+  // Restore last window size/position BEFORE first frame is shown (zero jump).
+  RestoreWindowPlacement();
 
   // Start frameless immediately with Windows 11 rounded corners & theme sync.
   ApplyDwmAppearance(false, 0x00FAFAFA, 0x00E4E4E7);
@@ -138,8 +149,10 @@ def patch_flutter_window_cpp(path: pathlib.Path) -> None:
         } else if (method == "toggleMaximize") {
           const bool currently_max = IsZoomed(hwnd) != FALSE;
           ShowWindow(hwnd, currently_max ? SW_RESTORE : SW_MAXIMIZE);
+          SaveWindowPlacement();
           result->Success(flutter::EncodableValue(!currently_max));
         } else if (method == "close") {
+          SaveWindowPlacement();
           PostMessage(hwnd, WM_CLOSE, 0, 0);
           result->Success();
         } else if (method == "startDragging") {
@@ -156,7 +169,11 @@ def patch_flutter_window_cpp(path: pathlib.Path) -> None:
     if not destroy_pattern.search(text):
         raise RuntimeError(f"OnDestroy anchor not found in {path}")
     if "window_channel_.reset();" not in text:
-        text = destroy_pattern.sub(r"\1\n  window_channel_.reset();", text, count=1)
+        text = destroy_pattern.sub(
+            r"\1\n  SaveWindowPlacement();\n  window_channel_.reset();",
+            text,
+            count=1,
+        )
 
     msg_pattern = re.compile(
         r"(LRESULT\s+FlutterWindow::MessageHandler\s*\([^)]*\)\s*noexcept\s*\{)",
@@ -165,7 +182,140 @@ def patch_flutter_window_cpp(path: pathlib.Path) -> None:
     if not msg_pattern.search(text):
         raise RuntimeError(f"MessageHandler anchor not found in {path}")
     if "void FlutterWindow::SetTitleBarHidden" not in text:
-        helper_and_handler = r"""void FlutterWindow::ApplyDwmAppearance(bool is_dark,
+        helper_and_handler = r"""namespace {
+constexpr wchar_t kWindowRegPath[] = L"Software\\KatoMegumii\\QingRead\\Window";
+
+bool ReadRegDword(HKEY key, const wchar_t* name, DWORD* out) {
+  DWORD type = 0;
+  DWORD size = sizeof(DWORD);
+  return RegQueryValueExW(key, name, nullptr, &type,
+                          reinterpret_cast<LPBYTE>(out), &size) ==
+             ERROR_SUCCESS &&
+         type == REG_DWORD && size == sizeof(DWORD);
+}
+
+void WriteRegDword(HKEY key, const wchar_t* name, DWORD val) {
+  RegSetValueExW(key, name, 0, REG_DWORD,
+                 reinterpret_cast<const BYTE*>(&val), sizeof(DWORD));
+}
+}  // namespace
+
+void FlutterWindow::RestoreWindowPlacement() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+  placement_restored_ = true;
+
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, kWindowRegPath, 0, KEY_READ, &key) !=
+      ERROR_SUCCESS) {
+    return;
+  }
+
+  DWORD raw_left = 0, raw_top = 0, raw_w = 0, raw_h = 0, raw_max = 0;
+  const bool ok_pos =
+      ReadRegDword(key, L"Left", &raw_left) &&
+      ReadRegDword(key, L"Top", &raw_top);
+  const bool ok_size =
+      ReadRegDword(key, L"Width", &raw_w) &&
+      ReadRegDword(key, L"Height", &raw_h);
+  ReadRegDword(key, L"Maximized", &raw_max);
+  RegCloseKey(key);
+
+  if (!ok_size) return;
+
+  LONG width = static_cast<LONG>(raw_w);
+  LONG height = static_cast<LONG>(raw_h);
+  if (width < 480 || height < 500 || width > 8000 || height > 5000) {
+    return;
+  }
+
+  LONG left = ok_pos ? static_cast<LONG>(static_cast<int32_t>(raw_left)) : 100;
+  LONG top = ok_pos ? static_cast<LONG>(static_cast<int32_t>(raw_top)) : 80;
+  RECT target{left, top, left + width, top + height};
+
+  // Ensure the restored window lands on a currently connected monitor.
+  HMONITOR mon = MonitorFromRect(&target, MONITOR_DEFAULTTONULL);
+  if (!mon) {
+    mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+  }
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(mi);
+  if (mon && GetMonitorInfoW(mon, &mi)) {
+    const RECT& work = mi.rcWork;
+    const LONG max_w = work.right - work.left;
+    const LONG max_h = work.bottom - work.top;
+    width = (std::min)(width, max_w);
+    height = (std::min)(height, max_h);
+    if (!ok_pos || target.right <= work.left + 80 ||
+        target.left >= work.right - 80 || target.bottom <= work.top + 60 ||
+        target.top >= work.bottom - 60) {
+      left = work.left + (max_w - width) / 2;
+      top = work.top + (max_h - height) / 2;
+    } else {
+      left = (std::max)(work.left - width + 120,
+                        (std::min)(left, work.right - 120));
+      top = (std::max)(work.top, (std::min)(top, work.bottom - 80));
+    }
+  }
+
+  last_normal_rect_ = RECT{left, top, left + width, top + height};
+  SetWindowPos(hwnd, nullptr, left, top, width, height,
+               SWP_NOZORDER | SWP_NOACTIVATE);
+  pending_restore_maximized_ = (raw_max != 0);
+}
+
+void FlutterWindow::SaveWindowPlacement() {
+  if (!placement_restored_) return;
+  HWND hwnd = GetHandle();
+  if (!hwnd || !IsWindow(hwnd)) return;
+
+  const bool zoomed = IsZoomed(hwnd) != FALSE;
+  const bool iconic = IsIconic(hwnd) != FALSE;
+
+  if (!zoomed && !iconic) {
+    RECT cur{};
+    if (GetWindowRect(hwnd, &cur) &&
+        (cur.right - cur.left) >= 480 && (cur.bottom - cur.top) >= 500) {
+      last_normal_rect_ = cur;
+    }
+  }
+
+  RECT rc = last_normal_rect_;
+  if ((rc.right - rc.left) < 480 || (rc.bottom - rc.top) < 500) {
+    WINDOWPLACEMENT wp{};
+    wp.length = sizeof(wp);
+    if (GetWindowPlacement(hwnd, &wp)) {
+      rc = wp.rcNormalPosition;
+    }
+  }
+
+  const LONG w = rc.right - rc.left;
+  const LONG h = rc.bottom - rc.top;
+  if (w < 480 || h < 500) return;
+
+  bool is_max = zoomed;
+  if (iconic) {
+    WINDOWPLACEMENT wp{};
+    wp.length = sizeof(wp);
+    if (GetWindowPlacement(hwnd, &wp)) {
+      is_max = (wp.flags & WPF_RESTORETOMAXIMIZED) != 0;
+    }
+  }
+
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, kWindowRegPath, 0, nullptr, 0,
+                      KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
+    return;
+  }
+  WriteRegDword(key, L"Left", static_cast<DWORD>(static_cast<int32_t>(rc.left)));
+  WriteRegDword(key, L"Top", static_cast<DWORD>(static_cast<int32_t>(rc.top)));
+  WriteRegDword(key, L"Width", static_cast<DWORD>(w));
+  WriteRegDword(key, L"Height", static_cast<DWORD>(h));
+  WriteRegDword(key, L"Maximized", is_max ? 1 : 0);
+  RegCloseKey(key);
+}
+
+void FlutterWindow::ApplyDwmAppearance(bool is_dark,
                                        uint32_t bg_colorref,
                                        uint32_t border_colorref) {
   HWND hwnd = GetHandle();
@@ -211,6 +361,18 @@ void FlutterWindow::SetTitleBarHidden(bool hidden) {
 }
 
 \1
+  if (message == WM_GETMINMAXINFO && lparam != 0) {
+    auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
+    mmi->ptMinTrackSize.x = 480;
+    mmi->ptMinTrackSize.y = 520;
+  }
+  if (message == WM_SHOWWINDOW && wparam == TRUE && pending_restore_maximized_) {
+    pending_restore_maximized_ = false;
+    PostMessage(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+  }
+  if (message == WM_EXITSIZEMOVE || message == WM_CLOSE) {
+    SaveWindowPlacement();
+  }
   if (hide_title_bar_) {
     if (message == WM_NCCALCSIZE && wparam != 0) {
       auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
@@ -250,13 +412,18 @@ void FlutterWindow::SetTitleBarHidden(bool hidden) {
       return DefWindowProc(hwnd, message, wparam, static_cast<LPARAM>(-1));
     }
   }
-  if (hide_title_bar_ && message == WM_SIZE && window_channel_ &&
+  if (message == WM_SIZE &&
       (wparam == static_cast<WPARAM>(SIZE_MAXIMIZED) ||
        wparam == static_cast<WPARAM>(SIZE_RESTORED))) {
-    window_channel_->InvokeMethod(
-        "windowStateChanged",
-        std::make_unique<flutter::EncodableValue>(
-            wparam == static_cast<WPARAM>(SIZE_MAXIMIZED)));
+    if (IsWindowVisible(hwnd)) {
+      SaveWindowPlacement();
+    }
+    if (hide_title_bar_ && window_channel_) {
+      window_channel_->InvokeMethod(
+          "windowStateChanged",
+          std::make_unique<flutter::EncodableValue>(
+              wparam == static_cast<WPARAM>(SIZE_MAXIMIZED)));
+    }
   }"""
         text = msg_pattern.sub(helper_and_handler, text, count=1)
 
@@ -272,7 +439,7 @@ def main() -> None:
     runner_dir = build_dir / "windows" / "runner"
     patch_flutter_window_h(runner_dir / "flutter_window.h")
     patch_flutter_window_cpp(runner_dir / "flutter_window.cpp")
-    print("Successfully patched Windows runner for global frameless DWM window.")
+    print("Successfully patched Windows runner for frameless DWM & window persistence.")
 
 
 if __name__ == "__main__":
