@@ -171,15 +171,15 @@ jobs:
             exit $ANALYZE_RC
           fi
           BUILD_NUM=$((100 + GITHUB_RUN_NUMBER))
-          echo "Building Android APK with monotonic versionCode=$BUILD_NUM"
-          flutter build apk --release --build-number="$BUILD_NUM"
-          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/qingread-android.apk"
+          echo "Building Android arm64-v8a APK with monotonic versionCode=$BUILD_NUM"
+          flutter build apk --release --target-platform android-arm64 --build-number="$BUILD_NUM"
+          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/qingread-android-arm64-v8a.apk"
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: qingread-android-apk
-          path: qingread-android.apk
+          name: qingread-android-arm64-v8a-apk
+          path: qingread-android-arm64-v8a.apk
           retention-days: 14
 
   build-ios:

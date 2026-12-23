@@ -81,7 +81,7 @@ subprojects {
     flutter pub get
 }
 
-flutter build apk --release
+flutter build apk --release --target-platform android-arm64
 Copy-Item -Path "$buildDir\build\app\outputs\flutter-apk\app-release.apk" -Destination $outApk -Force
 Write-Host ""
 Write-Host "APK built successfully: $outApk" -ForegroundColor Green
