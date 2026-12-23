@@ -1230,10 +1230,14 @@ class ReadApiService {
           ? BookItem.fromJson(Map<String, dynamic>.from(bookMap))
           : BookItem(bookUrl: 'nas://$path', name: path.split('/').last, origin: 'loc_book');
       final chapters = chList is List
-          ? chList
-              .whereType<Map>()
-              .map((e) => ChapterItem.fromJson(Map<String, dynamic>.from(e)))
-              .toList()
+          ? [
+              for (var i = 0; i < chList.length; i++)
+                if (chList[i] is Map)
+                  ChapterItem.fromJson(
+                    Map<String, dynamic>.from(chList[i] as Map),
+                    i,
+                  ),
+            ]
           : <ChapterItem>[];
       return (book: book, chapters: chapters);
     }
