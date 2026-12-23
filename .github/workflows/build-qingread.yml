@@ -18,12 +18,16 @@ on:
       - master
     paths:
       - "轻阅读/**"
+      - "!轻阅读/lib/widgets/windows_title_bar.dart"
+      - "!轻阅读/lib/services/win_window_service.dart"
+      - "!轻阅读/**/*.md"
+      - "!轻阅读/tools/**"
       - ".github/workflows/build-qingread.yml"
 
 jobs:
   build-android:
     name: Build Android APK
-    if: github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'android'
+    if: (github.event_name == 'push' && !contains(github.event.head_commit.message, '[win-only]')) || inputs.target == 'both' || inputs.target == 'android'
     runs-on: ubuntu-latest
 
     steps:
@@ -177,7 +181,7 @@ jobs:
 
   build-ios:
     name: Build iOS Unsigned IPA
-    if: github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'ios'
+    if: (github.event_name == 'push' && !contains(github.event.head_commit.message, '[win-only]')) || inputs.target == 'both' || inputs.target == 'ios'
     runs-on: macos-latest
 
     steps:

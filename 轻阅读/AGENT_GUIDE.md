@@ -6,7 +6,7 @@
 
 ## 1. 构建与发布流
 
-* **Android APK & iOS 未签名 IPA**：推送 `轻阅读/**` 到 `main` 自动触发 `.github/workflows/build-qingread.yml`（含 `dart run flutter_launcher_icons` 自动切图、`patch_mobile_display_rate.py` 注入 Android/iOS 原生 120Hz 可变刷新率通道、`flutter analyze --no-fatal-infos` 严格检查）。
+* **Android APK & iOS 未签名 IPA**：推送 `轻阅读/**` 到 `main` 自动触发 `.github/workflows/build-qingread.yml`（已自动排除 Windows 专用文件 `windows_title_bar.dart`、`win_window_service.dart` 及 `*.md`、`tools/**`；若仅修 Windows 但改到共享 Dart 文件，提交信息加 `[win-only]` 即可跳过手机端构建且不影响 `win-*` 标签打包）。
 * **Windows 单文件便携 EXE**：在 `.github/workflows/build-qingread-windows.yml` 中，通过推送 `win-*` 标签（如 `win-v3.0.0`）或手动 `workflow_dispatch` 触发，自动用 Pillow 生成多分辨率 `app_icon.ico` 并注入隐藏标题栏补丁。
 * **本地避坑点（已在 CI 中固化）**：
   1. 源码位于中文目录 `轻阅读/`，编译前统一复制到纯 ASCII 路径（`/tmp/qingread_build` / `C:\qingread_build`）。
