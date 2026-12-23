@@ -10,16 +10,11 @@ enum _SourceCheckStatus { pending, ok, failed }
 
 class _SourceCheckRecord {
   final BookSourceItem source;
-  _SourceCheckStatus status;
-  String message;
+  _SourceCheckStatus status = _SourceCheckStatus.pending;
+  String message = '等待校验';
   int? latencyMs;
 
-  _SourceCheckRecord({
-    required this.source,
-    this.status = _SourceCheckStatus.pending,
-    this.message = '等待校验',
-    this.latencyMs,
-  });
+  _SourceCheckRecord({required this.source});
 }
 
 class SourceCheckPage extends StatefulWidget {
