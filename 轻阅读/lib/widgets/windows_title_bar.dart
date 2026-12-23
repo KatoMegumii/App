@@ -177,24 +177,44 @@ class _Win11CaptionButton extends StatefulWidget {
 
 class _Win11CaptionButtonState extends State<_Win11CaptionButton> {
   bool _hovered = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
-    final iconColor = _hovered ? (widget.hoverFg ?? widget.fg) : widget.fg;
-    return Tooltip(
-      message: widget.tooltip,
-      waitDuration: const Duration(milliseconds: 500),
+    final active = _hovered || _pressed;
+    final iconColor = active ? (widget.hoverFg ?? widget.fg) : widget.fg;
+    final bgColor = _pressed
+        ? (widget.hoverBg.a >= 0.5
+            ? widget.hoverBg.withValues(alpha: 0.82)
+            : widget.hoverBg
+                .withValues(alpha: (widget.hoverBg.a * 1.75).clamp(0.0, 1.0)))
+        : (_hovered ? widget.hoverBg : Colors.transparent);
+
+    // Note: WindowsWindowShell sits inside MaterialApp.builder (above Navigator
+    // and its Overlay), so NEVER wrap caption buttons in Flutter's Tooltip
+    // widget here—triggering Tooltip throws "No Overlay widget found" and
+    // replaces the close button with a full-width grey ErrorWidget in release.
+    return Semantics(
+      label: widget.tooltip,
+      button: true,
       child: MouseRegion(
+        cursor: SystemMouseCursors.basic,
         onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
+        onExit: (_) => setState(() {
+          _hovered = false;
+          _pressed = false;
+        }),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
           onTap: widget.onPressed,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
+            duration: const Duration(milliseconds: 90),
             width: 46,
             height: 34,
-            color: _hovered ? widget.hoverBg : Colors.transparent,
+            color: bgColor,
             alignment: Alignment.center,
             child: CustomPaint(
               size: const Size(10, 10),
