@@ -201,9 +201,10 @@ class _SourceDebugPageState extends State<SourceDebugPage>
       _elapsedMs = 0;
     });
     _ticker = Timer.periodic(const Duration(milliseconds: 120), (_) {
-      if (!mounted || !_running || _startTime == null) return;
+      final started = _startTime;
+      if (!mounted || !_running || started == null) return;
       setState(() {
-        _elapsedMs = DateTime.now().difference(_startTime!).inMilliseconds;
+        _elapsedMs = DateTime.now().difference(started).inMilliseconds;
       });
     });
 

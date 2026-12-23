@@ -17,7 +17,7 @@ class _ContentSegment {
   const _ContentSegment.text(this.text) : imageSrc = null;
   const _ContentSegment.image(this.imageSrc) : text = '';
 
-  bool get isImage => imageSrc != null && imageSrc!.isNotEmpty;
+  bool get isImage => (imageSrc ?? '').isNotEmpty;
 }
 
 class _PageBlock {
@@ -41,7 +41,7 @@ class _PageBlock {
     this.charEnd = 0,
   });
 
-  bool get isImage => imageUrl != null && imageUrl!.isNotEmpty;
+  bool get isImage => (imageUrl ?? '').isNotEmpty;
 }
 
 class _ReaderPageEntry {
@@ -3387,13 +3387,14 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     bool isScrollMode = false,
     bool edgeToEdge = false,
   }) {
-    if (block.isImage) {
+    final imgUrl = block.imageUrl;
+    if (imgUrl != null && imgUrl.isNotEmpty) {
       return Padding(
         padding: EdgeInsets.only(bottom: edgeToEdge ? 0 : block.bottomSpacing),
         child: ReaderImageBlock(
           appState: widget.appState,
           bookUrl: _book.bookUrl,
-          rawSrc: block.imageUrl!,
+          rawSrc: imgUrl,
           maxHeight: isScrollMode ? null : block.imageHeight,
           isDarkTheme: preset.isDark,
           edgeToEdge: edgeToEdge,

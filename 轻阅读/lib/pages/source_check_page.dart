@@ -127,9 +127,10 @@ class _SourceCheckPageState extends State<SourceCheckPage> {
 
             if (msg == 'msg') {
               final m = RegExp(r'已检验完成:(\d+)').firstMatch(url);
+              final countStr = m?.group(1);
               setState(() {
-                if (m != null) {
-                  _completed = int.tryParse(m.group(1)!) ?? _completed;
+                if (countStr != null) {
+                  _completed = int.tryParse(countStr) ?? _completed;
                 }
                 _statusText = url;
               });

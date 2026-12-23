@@ -93,11 +93,12 @@ class _ReaderImageBlockState extends State<ReaderImageBlock> {
   }
 
   void _openFullscreen() {
-    if (_file == null) return;
+    final file = _file;
+    if (file == null) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => FullscreenImageViewerPage(
-          imageFile: _file!,
+          imageFile: file,
           sourceUrl: _resolvedUrl,
         ),
       ),
@@ -107,12 +108,11 @@ class _ReaderImageBlockState extends State<ReaderImageBlock> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final maxH = widget.maxHeight;
 
     if (_loading) {
       return SizedBox(
-        height: widget.maxHeight != null
-            ? widget.maxHeight!.clamp(120.0, 260.0)
-            : 220,
+        height: maxH != null ? maxH.clamp(120.0, 260.0) : 220,
         child: Center(
           child: SizedBox(
             width: 24,
@@ -126,11 +126,10 @@ class _ReaderImageBlockState extends State<ReaderImageBlock> {
       );
     }
 
-    if (_failed || _file == null) {
+    final file = _file;
+    if (_failed || file == null) {
       return Container(
-        height: widget.maxHeight != null
-            ? widget.maxHeight!.clamp(96.0, 160.0)
-            : 120,
+        height: maxH != null ? maxH.clamp(96.0, 160.0) : 120,
         margin: widget.edgeToEdge
             ? const EdgeInsets.symmetric(horizontal: 12, vertical: 6)
             : EdgeInsets.zero,
@@ -170,8 +169,8 @@ class _ReaderImageBlockState extends State<ReaderImageBlock> {
     }
 
     Widget img = Image.file(
-      _file!,
-      fit: widget.maxHeight != null ? BoxFit.contain : BoxFit.fitWidth,
+      file,
+      fit: maxH != null ? BoxFit.contain : BoxFit.fitWidth,
       width: widget.edgeToEdge ? double.infinity : null,
       gaplessPlayback: true,
       errorBuilder: (_, __, ___) => Center(
@@ -365,8 +364,9 @@ class _FullscreenImageViewerPageState extends State<FullscreenImageViewerPage> {
       body: GestureDetector(
         onDoubleTapDown: (d) => doubleTapDetails = d,
         onDoubleTap: () {
-          if (doubleTapDetails != null) {
-            _toggleDoubleTapZoom(doubleTapDetails!);
+          final details = doubleTapDetails;
+          if (details != null) {
+            _toggleDoubleTapZoom(details);
           }
         },
         child: InteractiveViewer(
