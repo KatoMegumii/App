@@ -39,7 +39,9 @@
 | `lib/theme/studio_theme.dart` | 核心视觉系统：`StudioPalette.fromAccent` 让**暗色与浅色背景均融入当前主题色的克制微调**（5%–12% `alphaBlend`，如午夜蓝黑/松墨黑/绯炭黑，彻底告别纯灰或单一发黄），卡片统一 `1px` 极细边框去默认 MD3 表面杂色。 |
 | `lib/services/display_rate_service.dart` | 全平台智能可变刷新率（`adaptive` / `alwaysHigh` / `system`），全局触摸/滚动监听瞬时拉满高刷，进入 `ReaderPage` 静止自动降档省电。 |
 | `lib/main.dart` | 响应式外壳 `HomeShell`：宽屏（`≥ 840px`，Windows/iPad）展示 228px 左侧书房边栏，窄屏（Android/iOS）展示 **3 标签底栏（书架 · 书库 · 我的）**；支持 `Ctrl+K / Cmd+K` 全局搜索。**不要在主导航放「书源」大标签**。 |
-| `lib/widgets/book_cover.dart` | `2:3` 立体纸书封面（左侧书脊折痕微光 + 多层投影 + 精简格式角标 `EPUB/CBZ/TXT/漫画/连载` + 底部进度条 + 6 套精装布面兜底封面）。 |
+| `lib/widgets/book_cover.dart` | `2:3` 立体高清纸书封面（`FilterQuality.high` 超采样、左侧书脊折痕微光 + 底部 `2.5px` 极细进度条、**零封面角标遮挡**；另提供 `BookOriginDot` 6px 微圆点在封面下方文字行区分本地/漫画/连载）。 |
+| `lib/widgets/windows_title_bar.dart` | Windows 全局无边框沉浸窗口外壳：34px 同色 Fluent 标题栏（自动随主题色与深浅模式变色、支持拖拽/双击最大化/Win11 缩放），进入 `ReaderPage` 时自动隐藏交由阅读器沉浸顶栏接管。 |
+| `lib/services/cover_cache_service.dart` | 封面持久化缓存与高清引擎：自动升级常见书源缩略图 URL 为高清原图，并发探测多源候选封面真实像素分辨率与竖版比例，搜书与换封面默认自动选用最清晰封面。 |
 | `lib/pages/bookshelf_page.dart` | 书架：顶部「继续阅读」精选 Hero 卡、右上角搜索入口、快速类型筛选（`全部 / 本地藏书 / 漫画 / 网文连载`）+ 自定义分组、封面墙/列表切换、长按/Windows 右键菜单含「归档为本地书存 NAS」；移出 `nas://` 书籍安全保留 NAS 原文件。 |
 | `lib/pages/nas_warehouse_page.dart` | **NAS 书库**：直连 `/vol4/1000/阅读`，支持多级子文件夹导航、`全部 / 电子书 / 漫画` 筛选（点电子书或漫画自动展开子目录）、零拷贝直接阅读、多选上传 `.epub/.txt/.cbz/.zip`、新建目录与删除。 |
 | `lib/pages/search_page.dart` | 双模搜索：输入即实时匹配书架 + NAS 书库（点开直读），提交后聚合并发搜索全部启用在线书源。 |
