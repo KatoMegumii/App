@@ -25,10 +25,36 @@ class SourceManagementPage extends StatefulWidget {
 
 class _SourceManagementPageState extends State<SourceManagementPage> {
   String _query = '';
+  String? _selectedGroup;
   bool _onlyEnabled = false;
   bool _multiSelect = false;
   final Set<String> _selectedUrls = {};
   bool _busy = false;
+
+  static const String _kUngroupedSentinel = '__UNGROUPED__';
+
+  List<String> _extractAllGroups(List<BookSourceItem> all) {
+    final set = <String>{};
+    for (final s in all) {
+      for (final part in s.group.split(RegExp(r'[,，]'))) {
+        final g = part.trim();
+        if (g.isNotEmpty) set.add(g);
+      }
+    }
+    final list = set.toList()..sort();
+    return list;
+  }
+
+  bool _matchesGroup(BookSourceItem s, String groupFilter) {
+    if (groupFilter == _kUngroupedSentinel) {
+      return s.group.trim().isEmpty;
+    }
+    final parts = s.group
+        .split(RegExp(r'[,，]'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty);
+    return parts.contains(groupFilter);
+  }
 
   Future<void> _reload() async {
     setState(() => _busy = true);
@@ -374,28 +400,373 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
     }
   }
 
+  Future<void> _batchToggleSelected(bool enabled) async {
+    if (_selectedUrls.isEmpty) return;
+    final s = widget.appState.server;
+    if (!s.isValid) return;
+    final count = _selectedUrls.length;
+    setState(() => _busy = true);
+    try {
+      await widget.appState.api.batchToggleBookSources(
+        baseUrl: s.baseUrl,
+        accessToken: s.accessToken,
+        sourceUrls: _selectedUrls.toList(),
+        enabled: enabled,
+      );
+      await widget.appState.refreshSourcesOnly();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已批量${enabled ? "启用" : "停用"} $count 个书源')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('批量${enabled ? "启用" : "停用"}失败: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _batchMoveSelected({required bool toTop}) async {
+    if (_selectedUrls.isEmpty) return;
+    final s = widget.appState.server;
+    if (!s.isValid) return;
+    final count = _selectedUrls.length;
+    setState(() => _busy = true);
+    try {
+      if (toTop) {
+        await widget.appState.api.batchTopBookSources(
+          baseUrl: s.baseUrl,
+          accessToken: s.accessToken,
+          sourceUrls: _selectedUrls.toList(),
+        );
+      } else {
+        await widget.appState.api.batchBottomBookSources(
+          baseUrl: s.baseUrl,
+          accessToken: s.accessToken,
+          sourceUrls: _selectedUrls.toList(),
+        );
+      }
+      await widget.appState.refreshSourcesOnly();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已批量${toTop ? "置顶" : "置底"} $count 个书源')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('操作失败: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _showGroupEditDialog(List<String> targetUrls) async {
+    if (targetUrls.isEmpty) return;
+    final existingGroups = _extractAllGroups(widget.appState.sources);
+    final ctrl = TextEditingController();
+
+    Future<void> submit(BuildContext dlgCtx, {required bool add}) async {
+      final groupName = ctrl.text.trim();
+      if (groupName.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('请先输入或选择一个分组名称')),
+        );
+        return;
+      }
+      Navigator.pop(dlgCtx);
+      final s = widget.appState.server;
+      if (!s.isValid) return;
+      setState(() => _busy = true);
+      try {
+        await widget.appState.api.batchEditBookSourcesGroup(
+          baseUrl: s.baseUrl,
+          accessToken: s.accessToken,
+          sourceUrls: targetUrls,
+          groupName: groupName,
+          add: add,
+        );
+        await widget.appState.refreshSourcesOnly();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '已将 ${targetUrls.length} 个书源${add ? "加入" : "移出"}分组「$groupName」',
+              ),
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('分组修改失败: $e')),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('书源分组管理（已选 ${targetUrls.length} 个）'),
+        content: SizedBox(
+          width: 380,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: ctrl,
+                  decoration: const InputDecoration(
+                    labelText: '分组名称',
+                    hintText: '输入新分组或点选下方已有分组',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                if (existingGroups.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    '已有分组（点击填入）',
+                    style: Theme.of(ctx).textTheme.labelMedium,
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: existingGroups
+                        .map(
+                          (g) => ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(g),
+                            onPressed: () => ctrl.text = g,
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          OutlinedButton(
+            onPressed: () => submit(ctx, add: false),
+            child: const Text('移出该分组'),
+          ),
+          FilledButton(
+            onPressed: () => submit(ctx, add: true),
+            child: const Text('加入该分组'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _exportSourcesJson(
+    List<String> targetUrls, {
+    required bool saveToFile,
+  }) async {
+    if (targetUrls.isEmpty) return;
+    final s = widget.appState.server;
+    if (!s.isValid) return;
+    setState(() => _busy = true);
+    try {
+      final raw = await widget.appState.api.exportBookSourcesJson(
+        baseUrl: s.baseUrl,
+        accessToken: s.accessToken,
+        sourceUrls: targetUrls,
+      );
+      String pretty = raw;
+      try {
+        pretty = const JsonEncoder.withIndent('  ').convert(jsonDecode(raw));
+      } catch (_) {}
+
+      if (saveToFile) {
+        final bytes = Uint8List.fromList(utf8.encode(pretty));
+        final fileName =
+            'qingread_sources_${targetUrls.length}_${DateTime.now().millisecondsSinceEpoch}.json';
+        final savedPath = await FilePicker.platform.saveFile(
+          dialogTitle: '导出书源 JSON',
+          fileName: fileName,
+          bytes: bytes,
+        );
+        if (savedPath != null &&
+            savedPath.isNotEmpty &&
+            (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+          await File(savedPath).writeAsBytes(bytes, flush: true);
+        }
+        if (mounted && savedPath != null && savedPath.isNotEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已导出 ${targetUrls.length} 个书源到文件')),
+          );
+        }
+      } else {
+        await Clipboard.setData(ClipboardData(text: pretty));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已复制 ${targetUrls.length} 个书源 JSON 到剪贴板')),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('导出失败: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _checkSelectedSources() {
+    if (_selectedUrls.isEmpty) return;
+    final picked = widget.appState.sources
+        .where((s) => _selectedUrls.contains(s.url))
+        .toList();
+    if (picked.isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SourceCheckPage(
+          appState: widget.appState,
+          sources: picked,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMultiSelectBottomBar(ColorScheme cs) {
+    final hasSelection = _selectedUrls.isNotEmpty && !_busy;
+    return BottomAppBar(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      height: 64,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _BatchActionBtn(
+            icon: Icons.check_circle_outline_rounded,
+            label: '启用',
+            enabled: hasSelection,
+            onTap: () => _batchToggleSelected(true),
+          ),
+          _BatchActionBtn(
+            icon: Icons.pause_circle_outline_rounded,
+            label: '停用',
+            enabled: hasSelection,
+            onTap: () => _batchToggleSelected(false),
+          ),
+          _BatchActionBtn(
+            icon: Icons.folder_outlined,
+            label: '分组',
+            enabled: hasSelection,
+            onTap: () => _showGroupEditDialog(_selectedUrls.toList()),
+          ),
+          _BatchActionBtn(
+            icon: Icons.fact_check_outlined,
+            label: '测活',
+            enabled: hasSelection,
+            onTap: _checkSelectedSources,
+          ),
+          PopupMenuButton<String>(
+            enabled: hasSelection,
+            tooltip: '更多批量操作',
+            onSelected: (act) {
+              if (act == 'top') {
+                _batchMoveSelected(toTop: true);
+              } else if (act == 'bottom') {
+                _batchMoveSelected(toTop: false);
+              } else if (act == 'copy') {
+                _exportSourcesJson(_selectedUrls.toList(), saveToFile: false);
+              } else if (act == 'save') {
+                _exportSourcesJson(_selectedUrls.toList(), saveToFile: true);
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'top', child: Text('批量置顶')),
+              PopupMenuItem(value: 'bottom', child: Text('批量置底')),
+              PopupMenuDivider(),
+              PopupMenuItem(value: 'copy', child: Text('复制导出 JSON')),
+              PopupMenuItem(value: 'save', child: Text('保存为 .json 文件')),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.more_horiz_rounded,
+                    size: 21,
+                    color: hasSelection ? cs.onSurface : cs.outline,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '更多',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: hasSelection ? cs.onSurface : cs.outline,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          _BatchActionBtn(
+            icon: Icons.delete_outline_rounded,
+            label: '删除',
+            color: cs.error,
+            enabled: hasSelection,
+            onTap: _deleteSelected,
+          ),
+        ],
+      ),
+    );
+  }
+
   List<Widget> _buildActions(ColorScheme cs, List<BookSourceItem> filtered) {
     if (_multiSelect) {
+      final filteredUrls = filtered.map((e) => e.url).toSet();
+      final allFilteredSelected = filteredUrls.isNotEmpty &&
+          filteredUrls.every(_selectedUrls.contains);
       return [
-        IconButton(
-          tooltip: '全选当前列表',
-          icon: const Icon(Icons.select_all_rounded),
+        TextButton(
           onPressed: () {
             setState(() {
-              if (_selectedUrls.length == filtered.length) {
-                _selectedUrls.clear();
+              if (allFilteredSelected) {
+                _selectedUrls.removeAll(filteredUrls);
               } else {
-                _selectedUrls
-                  ..clear()
-                  ..addAll(filtered.map((e) => e.url));
+                _selectedUrls.addAll(filteredUrls);
               }
             });
           },
+          child: Text(allFilteredSelected ? '取消全选' : '全选'),
         ),
-        IconButton(
-          tooltip: '删除选中',
-          icon: Icon(Icons.delete_outline_rounded, color: cs.error),
-          onPressed: _selectedUrls.isEmpty ? null : _deleteSelected,
+        TextButton(
+          onPressed: () {
+            setState(() {
+              for (final u in filteredUrls) {
+                if (_selectedUrls.contains(u)) {
+                  _selectedUrls.remove(u);
+                } else {
+                  _selectedUrls.add(u);
+                }
+              }
+            });
+          },
+          child: const Text('反选'),
         ),
         IconButton(
           tooltip: '退出多选',
@@ -455,8 +826,18 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
       builder: (context, _) {
         final cs = Theme.of(context).colorScheme;
         final all = widget.appState.sources;
+        final allGroups = _extractAllGroups(all);
+        if (_selectedGroup != null &&
+            _selectedGroup != _kUngroupedSentinel &&
+            !allGroups.contains(_selectedGroup)) {
+          _selectedGroup = null;
+        }
+        final selGroup = _selectedGroup;
         final filtered = all.where((s) {
           if (_onlyEnabled && !s.enabled) return false;
+          if (selGroup != null && !_matchesGroup(s, selGroup)) {
+            return false;
+          }
           if (_query.isEmpty) return true;
           final q = _query.toLowerCase();
           return s.name.toLowerCase().contains(q) ||
@@ -470,11 +851,13 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
               : AppBar(
                   title: Text(
                     _multiSelect
-                        ? '已选 ${_selectedUrls.length} 个'
+                        ? '已选 ${_selectedUrls.length} / ${filtered.length}'
                         : '书源管理 (${all.length})',
                   ),
                   actions: _buildActions(cs, filtered),
                 ),
+          bottomNavigationBar:
+              _multiSelect ? _buildMultiSelectBottomBar(cs) : null,
           floatingActionButton: _multiSelect
               ? null
               : FloatingActionButton.small(
@@ -528,6 +911,48 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
                   ],
                 ),
               ),
+              if (allGroups.isNotEmpty)
+                SizedBox(
+                  height: 40,
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: FilterChip(
+                          visualDensity: VisualDensity.compact,
+                          label: const Text('全部分组'),
+                          selected: _selectedGroup == null,
+                          onSelected: (_) =>
+                              setState(() => _selectedGroup = null),
+                        ),
+                      ),
+                      ...allGroups.map(
+                        (g) => Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: FilterChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(g),
+                            selected: _selectedGroup == g,
+                            onSelected: (sel) => setState(
+                              () => _selectedGroup = sel ? g : null,
+                            ),
+                          ),
+                        ),
+                      ),
+                      FilterChip(
+                        visualDensity: VisualDensity.compact,
+                        label: const Text('未分组'),
+                        selected: _selectedGroup == _kUngroupedSentinel,
+                        onSelected: (sel) => setState(
+                          () => _selectedGroup =
+                              sel ? _kUngroupedSentinel : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               Expanded(
                 child: filtered.isEmpty
                     ? Center(
@@ -568,8 +993,20 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
                                           child: Text('调试与编辑书源'),
                                         ),
                                         const PopupMenuItem(
+                                          value: 'group',
+                                          child: Text('修改分组'),
+                                        ),
+                                        const PopupMenuItem(
                                           value: 'top',
                                           child: Text('置顶书源'),
+                                        ),
+                                        const PopupMenuItem(
+                                          value: 'bottom',
+                                          child: Text('置底书源'),
+                                        ),
+                                        const PopupMenuItem(
+                                          value: 'export',
+                                          child: Text('复制书源 JSON'),
                                         ),
                                         PopupMenuItem(
                                           value: 'toggle',
@@ -594,6 +1031,8 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
                                           ),
                                         ),
                                       );
+                                    } else if (action == 'group') {
+                                      await _showGroupEditDialog([src.url]);
                                     } else if (action == 'top') {
                                       await widget.appState.api.topBookSource(
                                         baseUrl: widget.appState.server.baseUrl,
@@ -602,6 +1041,20 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
                                         sourceUrl: src.url,
                                       );
                                       await _reload();
+                                    } else if (action == 'bottom') {
+                                      await widget.appState.api
+                                          .bottomBookSource(
+                                        baseUrl: widget.appState.server.baseUrl,
+                                        accessToken:
+                                            widget.appState.server.accessToken,
+                                        sourceUrl: src.url,
+                                      );
+                                      await _reload();
+                                    } else if (action == 'export') {
+                                      await _exportSourcesJson(
+                                        [src.url],
+                                        saveToFile: false,
+                                      );
                                     } else if (action == 'toggle') {
                                       await _toggleSource(src, !src.enabled);
                                     } else if (action == 'delete') {
@@ -689,6 +1142,10 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
                                                     ),
                                                   ),
                                                 );
+                                              } else if (action == 'group') {
+                                                await _showGroupEditDialog(
+                                                  [src.url],
+                                                );
                                               } else if (action == 'top') {
                                                 await widget.appState.api
                                                     .topBookSource(
@@ -699,6 +1156,21 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
                                                   sourceUrl: src.url,
                                                 );
                                                 await _reload();
+                                              } else if (action == 'bottom') {
+                                                await widget.appState.api
+                                                    .bottomBookSource(
+                                                  baseUrl: widget
+                                                      .appState.server.baseUrl,
+                                                  accessToken: widget.appState
+                                                      .server.accessToken,
+                                                  sourceUrl: src.url,
+                                                );
+                                                await _reload();
+                                              } else if (action == 'export') {
+                                                await _exportSourcesJson(
+                                                  [src.url],
+                                                  saveToFile: false,
+                                                );
                                               } else if (action == 'delete') {
                                                 await _deleteSingle(src);
                                               }
@@ -709,8 +1181,20 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
                                                 child: Text('调试与编辑 JSON'),
                                               ),
                                               PopupMenuItem(
+                                                value: 'group',
+                                                child: Text('修改分组'),
+                                              ),
+                                              PopupMenuItem(
                                                 value: 'top',
                                                 child: Text('置顶书源'),
+                                              ),
+                                              PopupMenuItem(
+                                                value: 'bottom',
+                                                child: Text('置底书源'),
+                                              ),
+                                              PopupMenuItem(
+                                                value: 'export',
+                                                child: Text('复制书源 JSON'),
                                               ),
                                               PopupMenuItem(
                                                 value: 'delete',
@@ -750,6 +1234,43 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
           ),
         );
       },
+    );
+  }
+}
+
+class _BatchActionBtn extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool enabled;
+  final Color? color;
+  final VoidCallback onTap;
+
+  const _BatchActionBtn({
+    required this.icon,
+    required this.label,
+    required this.enabled,
+    required this.onTap,
+    this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final fg = enabled ? (color ?? cs.onSurface) : cs.outline;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: enabled ? onTap : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 21, color: fg),
+            const SizedBox(height: 2),
+            Text(label, style: TextStyle(fontSize: 11, color: fg)),
+          ],
+        ),
+      ),
     );
   }
 }

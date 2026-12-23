@@ -1007,6 +1007,82 @@ class ReadApiService {
     );
   }
 
+  Future<void> bottomBookSource({
+    required String baseUrl,
+    required String accessToken,
+    required String sourceUrl,
+  }) async {
+    await _get(baseUrl, '/bottomSource', {
+      'accessToken': accessToken,
+      'id': sourceUrl,
+    });
+  }
+
+  Future<void> batchTopBookSources({
+    required String baseUrl,
+    required String accessToken,
+    required List<String> sourceUrls,
+  }) async {
+    if (sourceUrls.isEmpty) return;
+    await _postJson(
+      baseUrl,
+      '/topallSource',
+      {'accessToken': accessToken},
+      sourceUrls,
+    );
+  }
+
+  Future<void> batchBottomBookSources({
+    required String baseUrl,
+    required String accessToken,
+    required List<String> sourceUrls,
+  }) async {
+    if (sourceUrls.isEmpty) return;
+    await _postJson(
+      baseUrl,
+      '/bottomallSource',
+      {'accessToken': accessToken},
+      sourceUrls,
+    );
+  }
+
+  /// 批量为书源加入或移出分组：add=true 时 st='0'（加入），add=false 时 st='1'（移出）
+  Future<void> batchEditBookSourcesGroup({
+    required String baseUrl,
+    required String accessToken,
+    required List<String> sourceUrls,
+    required String groupName,
+    required bool add,
+  }) async {
+    if (sourceUrls.isEmpty || groupName.trim().isEmpty) return;
+    await _postJson(
+      baseUrl,
+      '/editsourcegroup',
+      {
+        'accessToken': accessToken,
+        'st': add ? '0' : '1',
+        'group': groupName.trim(),
+      },
+      sourceUrls,
+    );
+  }
+
+  Future<String> exportBookSourcesJson({
+    required String baseUrl,
+    required String accessToken,
+    required List<String> sourceUrls,
+  }) async {
+    if (sourceUrls.isEmpty) return '[]';
+    final data = await _postJson(
+      baseUrl,
+      '/getbookSourcejson',
+      {'accessToken': accessToken},
+      sourceUrls,
+      timeout: const Duration(seconds: 40),
+    );
+    return (data ?? '[]').toString();
+  }
+
   Future<Map<String, dynamic>> debugBookSourceHttp({
     required String baseUrl,
     required String accessToken,
