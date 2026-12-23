@@ -40,8 +40,6 @@ class _PageBlock {
     this.charStart = 0,
     this.charEnd = 0,
   });
-
-  bool get isImage => (imageUrl ?? '').isNotEmpty;
 }
 
 class _ReaderPageEntry {
