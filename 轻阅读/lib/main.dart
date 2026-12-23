@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'pages/bookshelf_page.dart';
 import 'pages/login_page.dart';
-import 'pages/manga_library_page.dart';
 import 'pages/nas_warehouse_page.dart';
 import 'pages/search_page.dart';
 import 'pages/settings_page.dart';
@@ -139,9 +138,6 @@ class _HomeShellState extends State<HomeShell> {
 
   void _switchTab(int idx) {
     setState(() => _tabIndex = idx);
-    if (idx == 2) {
-      widget.appState.refreshNasWarehouseRecursive();
-    }
   }
 
   @override
@@ -158,11 +154,6 @@ class _HomeShellState extends State<HomeShell> {
       NasWarehousePage(
         appState: widget.appState,
         onOpenSearch: _openSearch,
-      ),
-      MangaLibraryPage(
-        appState: widget.appState,
-        onOpenSearch: _openSearch,
-        onOpenWarehouse: () => _switchTab(1),
       ),
       SettingsPage(appState: widget.appState),
     ];
@@ -223,14 +214,9 @@ class _HomeShellState extends State<HomeShell> {
                           label: '书架',
                         ),
                         NavigationDestination(
-                          icon: Icon(Icons.folder_outlined),
-                          selectedIcon: Icon(Icons.folder_rounded),
-                          label: '仓库',
-                        ),
-                        NavigationDestination(
-                          icon: Icon(Icons.collections_bookmark_outlined),
-                          selectedIcon: Icon(Icons.collections_bookmark_rounded),
-                          label: '漫画',
+                          icon: Icon(Icons.library_books_outlined),
+                          selectedIcon: Icon(Icons.library_books_rounded),
+                          label: '书库',
                         ),
                         NavigationDestination(
                           icon: Icon(Icons.person_outline_rounded),
@@ -349,18 +335,11 @@ class _DesktopSidebar extends StatelessWidget {
                 onTap: () => onSelect(0),
               ),
               _SidebarNavItem(
-                icon: Icons.folder_outlined,
-                selectedIcon: Icons.folder_rounded,
-                label: 'NAS 本地仓库',
+                icon: Icons.library_books_outlined,
+                selectedIcon: Icons.library_books_rounded,
+                label: 'NAS 书库',
                 selected: selectedIndex == 1,
                 onTap: () => onSelect(1),
-              ),
-              _SidebarNavItem(
-                icon: Icons.collections_bookmark_outlined,
-                selectedIcon: Icons.collections_bookmark_rounded,
-                label: '漫画库',
-                selected: selectedIndex == 2,
-                onTap: () => onSelect(2),
               ),
               const SizedBox(height: 12),
               Padding(
@@ -379,8 +358,8 @@ class _DesktopSidebar extends StatelessWidget {
                 icon: Icons.tune_rounded,
                 selectedIcon: Icons.tune_rounded,
                 label: '我的与书源',
-                selected: selectedIndex == 3,
-                onTap: () => onSelect(3),
+                selected: selectedIndex == 2,
+                onTap: () => onSelect(2),
               ),
               const Spacer(),
               Container(

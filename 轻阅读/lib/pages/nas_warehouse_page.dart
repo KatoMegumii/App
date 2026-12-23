@@ -25,6 +25,7 @@ class NasWarehousePage extends StatefulWidget {
 class _NasWarehousePageState extends State<NasWarehousePage> {
   String _currentPath = '';
   bool _recursive = false;
+  String _kindFilter = 'all'; // all | book | manga
   bool _loading = true;
   bool _uploading = false;
   String? _error;
@@ -229,8 +230,15 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
         ? 6
         : (width >= 900 ? 5 : (width >= 640 ? 4 : 3));
 
-    final dirs = _listing.items.where((i) => i.isDir && !i.isManga).toList();
-    final readable = _listing.items.where((i) => !i.isDir || i.isManga).toList();
+    final dirs = _kindFilter == 'all'
+        ? _listing.items.where((i) => i.isDir && !i.isManga).toList()
+        : <NasLibraryItem>[];
+    final allReadable = _listing.items.where((i) => !i.isDir || i.isManga);
+    final readable = _kindFilter == 'manga'
+        ? allReadable.where((i) => i.isManga).toList()
+        : (_kindFilter == 'book'
+            ? allReadable.where((i) => !i.isManga).toList()
+            : allReadable.toList());
     final parts = _currentPath.isEmpty
         ? <String>[]
         : _currentPath.split('/').where((e) => e.isNotEmpty).toList();
@@ -240,9 +248,9 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('NAS 本地仓库'),
+            const Text('NAS 书库'),
             Text(
-              '${_listing.warehouseRoot}${_currentPath.isEmpty ? "" : "/$_currentPath"}',
+              '${_listing.warehouseRoot}${_currentPath.isEmpty ? "" : "/$_currentPath"} · 电子书与漫画',
               style: TextStyle(fontSize: 11.5, color: p.ink3, fontWeight: FontWeight.w400),
             ),
           ],
@@ -339,10 +347,44 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
                       ),
                     ),
                   ],
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 4),
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: const Text('全部'),
+                    selected: _kindFilter == 'all',
+                    onSelected: (_) {
+                      setState(() => _kindFilter = 'all');
+                    },
+                  ),
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: const Text('电子书'),
+                    selected: _kindFilter == 'book',
+                    onSelected: (_) {
+                      final needRec = !_recursive;
+                      setState(() {
+                        _kindFilter = 'book';
+                        if (needRec) _recursive = true;
+                      });
+                      if (needRec) _loadPath(_currentPath);
+                    },
+                  ),
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: const Text('漫画'),
+                    selected: _kindFilter == 'manga',
+                    onSelected: (_) {
+                      final needRec = !_recursive;
+                      setState(() {
+                        _kindFilter = 'manga';
+                        if (needRec) _recursive = true;
+                      });
+                      if (needRec) _loadPath(_currentPath);
+                    },
+                  ),
                   FilterChip(
                     visualDensity: VisualDensity.compact,
-                    label: Text(_recursive ? '已展开全部子目录' : '展开全部子目录'),
+                    label: Text(_recursive ? '已展开子目录' : '展开子目录'),
                     selected: _recursive,
                     onSelected: (v) {
                       setState(() => _recursive = v);
