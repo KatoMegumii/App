@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'dart:ui';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../services/cover_cache_service.dart';
 
@@ -63,8 +63,11 @@ class BookCover extends StatefulWidget {
   final double width;
   final double height;
   final double borderRadius;
-  final double? progress; // 0.0..1.0
+  final double? progress; // kept optional for caller compatibility
   final bool showShadow;
+  final AlignmentGeometry alignment;
+  final double minAspectRatio;
+  final double maxAspectRatio;
 
   const BookCover({
     super.key,
@@ -76,6 +79,9 @@ class BookCover extends StatefulWidget {
     this.borderRadius = 9,
     this.progress,
     this.showShadow = true,
+    this.alignment = Alignment.center,
+    this.minAspectRatio = 0.62,
+    this.maxAspectRatio = 0.80,
   });
 
   @override
@@ -83,7 +89,10 @@ class BookCover extends StatefulWidget {
 }
 
 class _BookCoverState extends State<BookCover> {
+  static final Map<String, double> _aspectCache = {};
+
   File? _cachedFile;
+  double? _aspectRatio;
   bool _failed = false;
 
   bool get _hasValidUrl {
@@ -103,8 +112,39 @@ class _BookCoverState extends State<BookCover> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.imageUrl != widget.imageUrl) {
       _cachedFile = null;
+      _aspectRatio = null;
       _failed = false;
       _resolveCover();
+    }
+  }
+
+  Future<void> _probeAspectRatio(File file) async {
+    final cached = _aspectCache[file.path];
+    if (cached != null) {
+      if (_aspectRatio != cached && mounted) {
+        setState(() => _aspectRatio = cached);
+      }
+      return;
+    }
+    ui.ImmutableBuffer? buffer;
+    ui.ImageDescriptor? descriptor;
+    try {
+      buffer = await ui.ImmutableBuffer.fromFilePath(file.path);
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final w = descriptor.width;
+      final h = descriptor.height;
+      if (w > 0 && h > 0) {
+        final ratio = w / h;
+        _aspectCache[file.path] = ratio;
+        if (mounted && _cachedFile?.path == file.path) {
+          setState(() => _aspectRatio = ratio);
+        }
+      }
+    } catch (_) {
+      // Ignore header probe errors and keep default book proportion.
+    } finally {
+      descriptor?.dispose();
+      buffer?.dispose();
     }
   }
 
@@ -114,12 +154,22 @@ class _BookCoverState extends State<BookCover> {
     final syncFile = CoverCacheService.instance.getCachedFileSync(url);
     if (syncFile != null) {
       _cachedFile = syncFile;
+      _aspectRatio = _aspectCache[syncFile.path];
+      if (_aspectRatio == null) {
+        _probeAspectRatio(syncFile);
+      }
       return;
     }
     CoverCacheService.instance.getOrFetch(url).then((file) {
       if (!mounted || widget.imageUrl.trim() != url) return;
       if (file != null) {
-        setState(() => _cachedFile = file);
+        setState(() {
+          _cachedFile = file;
+          _aspectRatio = _aspectCache[file.path];
+        });
+        if (_aspectRatio == null) {
+          _probeAspectRatio(file);
+        }
       } else {
         setState(() => _failed = true);
       }
@@ -130,8 +180,6 @@ class _BookCoverState extends State<BookCover> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    // Decode at generous supersampled HD resolution so covers stay crisp on high-DPI displays.
-    final decodeWidth = (widget.width * dpr * 1.4).round().clamp(360, 1440);
     final radius = BorderRadius.only(
       topLeft: Radius.circular((widget.borderRadius * 0.55).clamp(3, 6)),
       bottomLeft: Radius.circular((widget.borderRadius * 0.55).clamp(3, 6)),
@@ -139,104 +187,108 @@ class _BookCoverState extends State<BookCover> {
       bottomRight: Radius.circular(widget.borderRadius),
     );
 
-    return Container(
-      width: widget.width,
-      height: widget.height,
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: widget.showShadow
-            ? [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.16),
-                  blurRadius: 16,
-                  offset: const Offset(0, 8),
-                  spreadRadius: -4,
-                ),
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.08),
-                  blurRadius: 4,
-                  offset: const Offset(0, 2),
-                ),
-              ]
-            : null,
-      ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (_cachedFile != null && !_failed) ...[
-              // Softly blurred self-color backdrop so non-0.72 covers (3:4, 1:1,
-              // wide manga, etc.) display 100% uncropped without harsh side bars.
-              Positioned.fill(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                  child: Transform.scale(
-                    scale: 1.16,
-                    child: Image.file(
-                      _cachedFile!,
-                      fit: BoxFit.cover,
-                      cacheWidth: 96,
-                      filterQuality: FilterQuality.low,
-                      gaplessPlayback: true,
-                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+    final maxW = widget.width;
+    final maxH = widget.height;
+    final rawRatio = _aspectRatio ?? 0.71;
+    final clampedRatio =
+        rawRatio.clamp(widget.minAspectRatio, widget.maxAspectRatio);
+
+    double drawW = maxW;
+    double drawH = maxH;
+    if (maxW > 0 && maxH > 0) {
+      if (maxW / maxH > clampedRatio) {
+        drawH = maxH;
+        drawW = maxH * clampedRatio;
+      } else {
+        drawW = maxW;
+        drawH = maxW / clampedRatio;
+      }
+    }
+
+    // Decode at generous supersampled HD resolution so covers stay crisp on high-DPI displays.
+    final decodeWidth = (drawW * dpr * 1.4).round().clamp(360, 1440);
+
+    return SizedBox(
+      width: maxW,
+      height: maxH,
+      child: Align(
+        alignment: widget.alignment,
+        child: Container(
+          width: drawW,
+          height: drawH,
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            boxShadow: widget.showShadow
+                ? [
+                    BoxShadow(
+                      color:
+                          Colors.black.withValues(alpha: isDark ? 0.45 : 0.16),
+                      blurRadius: 16,
+                      offset: const Offset(0, 8),
+                      spreadRadius: -4,
                     ),
-                  ),
-                ),
-              ),
-              Positioned.fill(
-                child: ColoredBox(
-                  color: (isDark ? Colors.black : Colors.white)
-                      .withValues(alpha: 0.14),
-                ),
-              ),
-              Positioned.fill(
-                child: Image.file(
-                  _cachedFile!,
-                  width: widget.width,
-                  height: widget.height,
-                  fit: BoxFit.contain,
-                  alignment: Alignment.center,
-                  filterQuality: FilterQuality.high,
-                  isAntiAlias: true,
-                  gaplessPlayback: true,
-                  cacheWidth: decodeWidth,
-                  errorBuilder: (_, __, ___) => _ClothFallbackCover(
+                    BoxShadow(
+                      color:
+                          Colors.black.withValues(alpha: isDark ? 0.25 : 0.08),
+                      blurRadius: 4,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
+          ),
+          child: ClipRRect(
+            borderRadius: radius,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (_cachedFile != null && !_failed)
+                  Image.file(
+                    _cachedFile!,
+                    width: drawW,
+                    height: drawH,
+                    fit: BoxFit.cover,
+                    alignment: Alignment.center,
+                    filterQuality: FilterQuality.high,
+                    isAntiAlias: true,
+                    gaplessPlayback: true,
+                    cacheWidth: decodeWidth,
+                    errorBuilder: (_, __, ___) => _ClothFallbackCover(
+                      title: widget.title,
+                      author: widget.author,
+                    ),
+                  )
+                else
+                  _ClothFallbackCover(
                     title: widget.title,
                     author: widget.author,
                   ),
-                ),
-              ),
-            ] else
-              _ClothFallbackCover(
-                title: widget.title,
-                author: widget.author,
-              ),
 
-            // Subtle book spine crease & paper edge sheen (zero corner badges!)
-            IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.centerLeft,
-                    end: Alignment.centerRight,
-                    stops: const [0.0, 0.032, 0.065, 0.13],
-                    colors: [
-                      Colors.white.withValues(alpha: 0.24),
-                      Colors.black.withValues(alpha: 0.15),
-                      Colors.white.withValues(alpha: 0.07),
-                      Colors.transparent,
-                    ],
+                // Subtle book spine crease & paper edge sheen directly on the real cover
+                IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        stops: const [0.0, 0.032, 0.065, 0.13],
+                        colors: [
+                          Colors.white.withValues(alpha: 0.24),
+                          Colors.black.withValues(alpha: 0.15),
+                          Colors.white.withValues(alpha: 0.07),
+                          Colors.transparent,
+                        ],
+                      ),
+                      border: Border.all(
+                        color: Colors.black.withValues(alpha: 0.08),
+                        width: 0.8,
+                      ),
+                      borderRadius: radius,
+                    ),
                   ),
-                  border: Border.all(
-                    color: Colors.black.withValues(alpha: 0.08),
-                    width: 0.8,
-                  ),
-                  borderRadius: radius,
                 ),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

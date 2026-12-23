@@ -752,7 +752,7 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
                 LayoutBuilder(
                   builder: (ctx, constraints) {
                     const crossSpacing = 14.0;
-                    const coverAspect = 0.72;
+                    const coverAspect = 0.70;
                     final textScale = MediaQuery.textScalerOf(ctx)
                         .scale(1.0)
                         .clamp(1.0, 1.35);
@@ -942,7 +942,7 @@ class _NasGridCardState extends State<_NasGridCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             AspectRatio(
-              aspectRatio: 0.72,
+              aspectRatio: 0.70,
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 160),
                 curve: Curves.easeOutCubic,
@@ -959,10 +959,7 @@ class _NasGridCardState extends State<_NasGridCard> {
                             : widget.sizeLabel,
                         width: box.maxWidth,
                         height: box.maxHeight,
-                        progress: inShelf && item.totalChapterNum > 0
-                            ? ((item.durChapterIndex + 1) /
-                                item.totalChapterNum)
-                            : null,
+                        alignment: Alignment.bottomCenter,
                       ),
                     ),
                     if (Platform.isWindows)

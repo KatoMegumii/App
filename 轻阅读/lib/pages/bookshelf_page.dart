@@ -1274,7 +1274,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
           }
           final hPad = width >= 900 ? 24.0 : 16.0;
           const crossSpacing = 16.0;
-          const coverAspect = 0.72;
+          const coverAspect = 0.70;
           final textScale =
               MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35);
           final titleBoxHeight = 36.0 * textScale;
@@ -1408,7 +1408,7 @@ class _GridBookCardState extends State<_GridBookCard> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               AspectRatio(
-                aspectRatio: 0.72,
+                aspectRatio: 0.70,
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
                   curve: Curves.easeOutCubic,
@@ -1425,7 +1425,7 @@ class _GridBookCardState extends State<_GridBookCard> {
                             width: constraints.maxWidth,
                             height: constraints.maxHeight,
                             borderRadius: 10,
-                            progress: book.readProgressRatio,
+                            alignment: Alignment.bottomCenter,
                           );
                         },
                       ),
