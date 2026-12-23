@@ -531,8 +531,6 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
                                     : _formatSize(item.size),
                                 width: box.maxWidth,
                                 height: box.maxHeight,
-                                badgeText: item.formatBadge,
-                                badgeColor: item.isManga ? p.accent : p.sage,
                                 progress: item.inShelf && item.totalChapterNum > 0
                                     ? ((item.durChapterIndex + 1) / item.totalChapterNum)
                                     : null,
@@ -551,21 +549,29 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
                               height: 1.25,
                             ),
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            item.inShelf
-                                ? '已在书架'
-                                : (item.isDir
-                                    ? (item.subMangaChapters > 0
-                                        ? '${item.subMangaChapters} 话漫画'
-                                        : '${item.directImageCount} 页漫画')
-                                    : _formatSize(item.size)),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: item.inShelf ? p.sage : p.ink3,
-                            ),
+                          const SizedBox(height: 3),
+                          Row(
+                            children: [
+                              BookOriginDot(
+                                isLocal: true,
+                                isManga: item.isManga,
+                                localColor: p.sage,
+                                mangaColor: p.accent,
+                                onlineColor: p.ink3,
+                              ),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  '${item.formatBadge} · ${item.inShelf ? "已在书架" : (item.isDir ? (item.subMangaChapters > 0 ? "${item.subMangaChapters} 话" : "${item.directImageCount} 页") : _formatSize(item.size))}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: item.inShelf ? p.sage : p.ink3,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),

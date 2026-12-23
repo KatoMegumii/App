@@ -102,6 +102,13 @@ export const api = {
       body: searchBook,
     });
   },
+  async saveBookInfo(book) {
+    return this.req('/saveBookInfo', {
+      method: 'POST',
+      isJson: true,
+      body: book,
+    });
+  },
   async searchBook(bookSourceUrl, key, page = 1) {
     return this.req('/searchBook', { params: { bookSourceUrl, key, page } });
   },
@@ -232,6 +239,24 @@ export const api = {
   },
   async deleteReplaceRule(id) {
     return this.req('/delReplaceRule', { params: { id } });
+  },
+
+  upgradeHdCoverUrl(rawSrc) {
+    if (!rawSrc) return '';
+    let out = rawSrc.trim();
+    const qm = out.match(/^(https?:\/\/(?:bookcover\.yuewen\.com|qidian\.qpic\.cn)\/qdbimg\/[^?#]+\/)(?:90|120|150|180)(?:\.jpg|\.jpeg|\.webp)?$/i);
+    if (qm) return `${qm[1]}600`;
+    if (out.includes('doubanio.com/view/subject/')) {
+      out = out.replace(/\/view\/subject\/(?:s|m)\//, '/view/subject/l/');
+    }
+    if (out.includes('wfqqreader') && out.includes('myqcloud.com')) {
+      out = out.replace(/\/(?:s|t6)_/, '/t7_');
+    }
+    const om = out.match(/([?&])x-oss-process=image\/resize,[^&]*w_(\d+)[^&]*/i);
+    if (om && Number(om[2]) < 400) {
+      out = out.replace(om[0], '').replace(/[?&]$/, '');
+    }
+    return out;
   },
 
   // Image URL helper (auto-proxies remote manga/book images with source headers)

@@ -1070,8 +1070,6 @@ class _BookshelfPageState extends State<BookshelfPage> {
               author: hero.author,
               width: isWide ? 86 : 68,
               height: isWide ? 124 : 98,
-              badgeText: hero.formatBadge,
-              badgeColor: hero.isManga ? p.accent : p.sage,
             ),
           ),
           const SizedBox(width: 16),
@@ -1079,14 +1077,35 @@ class _BookshelfPageState extends State<BookshelfPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '继续阅读 · 最近翻阅',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: p.accent,
-                    letterSpacing: 0.6,
-                  ),
+                Row(
+                  children: [
+                    Text(
+                      '继续阅读 · 最近翻阅',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: p.accent,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    BookOriginDot(
+                      isLocal: hero.isLocal,
+                      isManga: hero.isManga,
+                      localColor: p.sage,
+                      mangaColor: p.accent,
+                      onlineColor: p.ink3,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      hero.formatBadge,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: p.ink3,
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -1339,8 +1358,9 @@ class _GridBookCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final unread = book.unreadCount;
+    final p = StudioPalette.of(context);
+    final pct = (book.readProgressRatio * 100).round();
+    final authorText = book.author.trim().isEmpty ? '未知作者' : book.author.trim();
 
     return GestureDetector(
       onSecondaryTapDown: onSecondaryTapDown,
@@ -1352,90 +1372,71 @@ class _GridBookCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  LayoutBuilder(
-                    builder: (_, constraints) {
-                      final p = StudioPalette.of(context);
-                      return BookCover(
-                        imageUrl: coverUrl,
-                        title: book.name,
-                        author: book.author,
-                        width: constraints.maxWidth,
-                        height: constraints.maxHeight,
-                        borderRadius: 10,
-                        badgeText: book.formatBadge,
-                        badgeColor: book.isManga
-                            ? p.accent
-                            : (book.isLocal ? p.sage : const Color(0xFF1F1B18)),
-                        progress: book.readProgressRatio,
-                      );
-                    },
-                  ),
-                  if (isPinned)
-                    Positioned(
-                      top: 6,
-                      left: 6,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: cs.tertiaryContainer.withValues(alpha: 0.92),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Icon(
-                          Icons.push_pin_rounded,
-                          size: 12,
-                          color: cs.onTertiaryContainer,
-                        ),
-                      ),
-                    ),
-                  if (unread > 0)
-                    Positioned(
-                      top: 6,
-                      right: 6,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: cs.primary,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          unread > 99 ? '99+' : '$unread',
-                          style: TextStyle(
-                            color: cs.onPrimary,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+              child: LayoutBuilder(
+                builder: (_, constraints) {
+                  return BookCover(
+                    imageUrl: coverUrl,
+                    title: book.name,
+                    author: book.author,
+                    width: constraints.maxWidth,
+                    height: constraints.maxHeight,
+                    borderRadius: 10,
+                    progress: book.readProgressRatio,
+                  );
+                },
               ),
             ),
             const SizedBox(height: 8),
-            Text(
-              book.name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    height: 1.2,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (isPinned) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, right: 3),
+                    child: Icon(
+                      Icons.push_pin_rounded,
+                      size: 12,
+                      color: p.accent,
+                    ),
                   ),
+                ],
+                Expanded(
+                  child: Text(
+                    book.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: p.ink,
+                          height: 1.25,
+                        ),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 2),
-            Text(
-              book.durChapterTitle.isNotEmpty
-                  ? book.durChapterTitle
-                  : (book.author.isNotEmpty ? book.author : '未开始阅读'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: cs.onSurfaceVariant,
+            const SizedBox(height: 3),
+            Row(
+              children: [
+                BookOriginDot(
+                  isLocal: book.isLocal,
+                  isManga: book.isManga,
+                  localColor: p.sage,
+                  mangaColor: p.accent,
+                  onlineColor: p.ink3,
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    '$authorText · $pct%',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: p.ink3,
+                          fontSize: 11.5,
+                        ),
                   ),
+                ),
+              ],
             ),
           ],
         ),
@@ -1463,19 +1464,23 @@ class _ListBookCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final unread = book.unreadCount;
+    final p = StudioPalette.of(context);
+    final pct = (book.readProgressRatio * 100).round();
+    final authorText = book.author.trim().isEmpty ? '未知作者' : book.author.trim();
 
     return GestureDetector(
       onSecondaryTapDown: onSecondaryTapDown,
       child: Card(
         elevation: 0,
-        color: cs.surfaceContainerLow,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        color: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: p.border),
+        ),
         child: InkWell(
           onTap: onTap,
           onLongPress: onLongPress,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(16),
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Row(
@@ -1484,9 +1489,9 @@ class _ListBookCard extends StatelessWidget {
                   imageUrl: coverUrl,
                   title: book.name,
                   author: book.author,
-                  width: 64,
-                  height: 88,
-                  borderRadius: 12,
+                  width: 56,
+                  height: 78,
+                  borderRadius: 8,
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -1498,8 +1503,8 @@ class _ListBookCard extends StatelessWidget {
                           if (isPinned) ...[
                             Icon(
                               Icons.push_pin_rounded,
-                              size: 14,
-                              color: cs.primary,
+                              size: 13,
+                              color: p.accent,
                             ),
                             const SizedBox(width: 4),
                           ],
@@ -1511,62 +1516,59 @@ class _ListBookCard extends StatelessWidget {
                               style: Theme.of(context)
                                   .textTheme
                                   .titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.w700),
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: p.ink,
+                                  ),
                             ),
                           ),
-                          if (unread > 0)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: cs.primaryContainer,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                unread > 99 ? '99+' : '$unread',
-                                style: TextStyle(
-                                  color: cs.onPrimaryContainer,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '$pct%',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: p.ink3,
                             ),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        book.author.isEmpty
-                            ? book.originName
-                            : '${book.author} · ${book.originName}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: cs.onSurfaceVariant,
+                      Row(
+                        children: [
+                          BookOriginDot(
+                            isLocal: book.isLocal,
+                            isManga: book.isManga,
+                            localColor: p.sage,
+                            mangaColor: p.accent,
+                            onlineColor: p.ink3,
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              '$authorText · ${book.formatBadge}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(color: p.ink2),
                             ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 5),
                       Text(
-                        '读至: ${book.durChapterTitle.isEmpty ? "尚未开始" : book.durChapterTitle}',
+                        book.durChapterTitle.isEmpty
+                            ? '尚未开始阅读'
+                            : book.durChapterTitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
+                        style: Theme.of(context)
+                            .textTheme
+                            .labelSmall
+                            ?.copyWith(color: p.ink3),
                       ),
-                      if (book.latestChapterTitle.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          '最新: ${book.latestChapterTitle}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelSmall
-                              ?.copyWith(
-                                color: cs.onSurfaceVariant,
-                              ),
-                        ),
-                      ],
                     ],
                   ),
                 ),

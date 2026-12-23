@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/models.dart';
+import '../services/cover_cache_service.dart';
 import '../state/app_state.dart';
 import '../widgets/archive_to_nas_sheet.dart';
 import '../widgets/book_cover.dart';
@@ -44,6 +45,13 @@ class _BookDetailPageState extends State<BookDetailPage> {
       _loadingChapters = true;
     });
 
+    final coverPool = <String>[
+      if (_book.coverUrl.trim().isNotEmpty) _book.coverUrl.trim(),
+      ...?widget.alternateSources
+          ?.map((e) => e.coverUrl.trim())
+          .where((u) => u.isNotEmpty),
+    ];
+
     try {
       if (!widget.appState.isInBookshelf(_book.bookUrl)) {
         final detail = await widget.appState.api.getBookInfo(
@@ -51,13 +59,41 @@ class _BookDetailPageState extends State<BookDetailPage> {
           accessToken: p.accessToken,
           book: _book,
         );
+        if (detail.coverUrl.trim().isNotEmpty) {
+          coverPool.add(detail.coverUrl.trim());
+        }
         if (mounted) {
-          setState(() => _book = detail);
+          // Keep current cover if detail returned empty; HD picker below will upgrade to sharpest.
+          final mergedCover = detail.coverUrl.trim().isNotEmpty
+              ? detail.coverUrl
+              : _book.coverUrl;
+          setState(() => _book = detail.copyWith(coverUrl: mergedCover));
         }
       }
     } catch (_) {
     } finally {
       if (mounted) setState(() => _loadingInfo = false);
+    }
+
+    // Automatically select the highest-resolution cover across all available sources.
+    if (coverPool.length > 1) {
+      CoverCacheService.instance
+          .pickClearestCover(
+        coverPool,
+        resolveUrl: widget.appState.resolveCover,
+        maxCandidates: 10,
+      )
+          .then((best) {
+        if (!mounted || best == null) return;
+        if (best.rawUrl.isNotEmpty && best.rawUrl != _book.coverUrl) {
+          setState(() => _book = _book.copyWith(coverUrl: best.rawUrl));
+        }
+      });
+    } else if (_book.coverUrl.trim().isNotEmpty) {
+      final upgraded = CoverCacheService.upgradeToHdUrl(_book.coverUrl);
+      if (upgraded != _book.coverUrl && mounted) {
+        setState(() => _book = _book.copyWith(coverUrl: upgraded));
+      }
     }
 
     try {

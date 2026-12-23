@@ -11,6 +11,50 @@ const List<List<Color>> _kClothPalettes = [
   [Color(0xFF4A443D), Color(0xFF2B2622)], // espresso cloth
 ];
 
+/// Subtle 5.5px editorial dot placed in the metadata line below the cover
+/// (solid = local file on NAS, accent solid = manga, hollow ring = online serial)
+/// so local vs online books are distinguishable at a glance without covering artwork.
+class BookOriginDot extends StatelessWidget {
+  final bool isLocal;
+  final bool isManga;
+  final Color? localColor;
+  final Color? mangaColor;
+  final Color? onlineColor;
+
+  const BookOriginDot({
+    super.key,
+    required this.isLocal,
+    this.isManga = false,
+    this.localColor,
+    this.mangaColor,
+    this.onlineColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final fill = isManga
+        ? (mangaColor ?? cs.primary)
+        : (localColor ?? const Color(0xFF3B6B58));
+    final ring = onlineColor ?? cs.onSurfaceVariant.withValues(alpha: 0.62);
+
+    return Tooltip(
+      message: isManga ? '漫画' : (isLocal ? '本地藏书' : '网络连载'),
+      child: Container(
+        width: 6,
+        height: 6,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: (isLocal || isManga) ? fill : Colors.transparent,
+          border: (isLocal || isManga)
+              ? null
+              : Border.all(color: ring, width: 1.25),
+        ),
+      ),
+    );
+  }
+}
+
 class BookCover extends StatefulWidget {
   final String imageUrl;
   final String title;
@@ -18,8 +62,6 @@ class BookCover extends StatefulWidget {
   final double width;
   final double height;
   final double borderRadius;
-  final String? badgeText;
-  final Color? badgeColor;
   final double? progress; // 0.0..1.0
   final bool showShadow;
 
@@ -31,8 +73,6 @@ class BookCover extends StatefulWidget {
     this.width = 72,
     this.height = 104,
     this.borderRadius = 9,
-    this.badgeText,
-    this.badgeColor,
     this.progress,
     this.showShadow = true,
   });
@@ -89,7 +129,8 @@ class _BookCoverState extends State<BookCover> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final decodeWidth = (widget.width * dpr).round().clamp(140, 640);
+    // Decode at generous supersampled HD resolution so covers stay crisp on high-DPI displays.
+    final decodeWidth = (widget.width * dpr * 1.4).round().clamp(360, 1440);
     final radius = BorderRadius.only(
       topLeft: Radius.circular((widget.borderRadius * 0.55).clamp(3, 6)),
       bottomLeft: Radius.circular((widget.borderRadius * 0.55).clamp(3, 6)),
@@ -131,6 +172,8 @@ class _BookCoverState extends State<BookCover> {
                 width: widget.width,
                 height: widget.height,
                 fit: BoxFit.cover,
+                filterQuality: FilterQuality.high,
+                isAntiAlias: true,
                 gaplessPlayback: true,
                 cacheWidth: decodeWidth,
                 errorBuilder: (_, __, ___) => _ClothFallbackCover(
@@ -144,18 +187,18 @@ class _BookCoverState extends State<BookCover> {
                 author: widget.author,
               ),
 
-            // Subtle book spine crease & paper edge sheen
+            // Subtle book spine crease & paper edge sheen (zero corner badges!)
             IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.centerLeft,
                     end: Alignment.centerRight,
-                    stops: const [0.0, 0.035, 0.07, 0.14],
+                    stops: const [0.0, 0.032, 0.065, 0.13],
                     colors: [
-                      Colors.white.withValues(alpha: 0.26),
-                      Colors.black.withValues(alpha: 0.16),
-                      Colors.white.withValues(alpha: 0.08),
+                      Colors.white.withValues(alpha: 0.24),
+                      Colors.black.withValues(alpha: 0.15),
+                      Colors.white.withValues(alpha: 0.07),
                       Colors.transparent,
                     ],
                   ),
@@ -168,39 +211,15 @@ class _BookCoverState extends State<BookCover> {
               ),
             ),
 
-            // Refined format badge (EPUB / CBZ / TXT / 漫画 / 连载)
-            if (widget.badgeText != null && widget.badgeText!.isNotEmpty)
-              Positioned(
-                top: 6,
-                left: 8,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: (widget.badgeColor ?? const Color(0xFF1F1B18))
-                        .withValues(alpha: 0.84),
-                    borderRadius: BorderRadius.circular(5),
-                  ),
-                  child: Text(
-                    widget.badgeText!,
-                    style: const TextStyle(
-                      color: Color(0xFFFAF7F2),
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.4,
-                    ),
-                  ),
-                ),
-              ),
-
-            // Crisp bottom reading progress bar
+            // Sleek hairline bottom reading progress bar
             if (pct != null && pct > 0)
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
                 child: Container(
-                  height: 3.5,
-                  color: Colors.black.withValues(alpha: 0.26),
+                  height: 2.5,
+                  color: Colors.black.withValues(alpha: 0.24),
                   alignment: Alignment.centerLeft,
                   child: FractionallySizedBox(
                     widthFactor: pct,

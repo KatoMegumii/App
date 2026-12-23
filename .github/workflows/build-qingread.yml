@@ -102,7 +102,54 @@ jobs:
 
       - name: Analyze & Build Android APK
         working-directory: /tmp/qingread_build
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "Configuring persistent release keystore for seamless in-place APK updates..."
+            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > android/app/release.jks
+            python3 - <<'PY'
+          import os, pathlib, re
+          store_pass = os.environ.get("ANDROID_KEYSTORE_PASSWORD") or "qingread2026"
+          key_alias = os.environ.get("ANDROID_KEY_ALIAS") or "qingread"
+          key_pass = os.environ.get("ANDROID_KEY_PASSWORD") or store_pass
+          pathlib.Path("android/key.properties").write_text(
+              f"storePassword={store_pass}\nkeyPassword={key_pass}\nkeyAlias={key_alias}\nstoreFile=release.jks\n",
+              encoding="utf-8",
+          )
+          kts = pathlib.Path("android/app/build.gradle.kts")
+          txt = kts.read_text(encoding="utf-8")
+          if "import java.util.Properties" not in txt:
+              txt = "import java.util.Properties\nimport java.io.FileInputStream\n" + txt
+          signing_block = '''
+              val keystoreProps = Properties()
+              val keystorePropsFile = rootProject.file("key.properties")
+              if (keystorePropsFile.exists()) {
+                  keystoreProps.load(FileInputStream(keystorePropsFile))
+              }
+              signingConfigs {
+                  create("release") {
+                      storeFile = file(keystoreProps.getProperty("storeFile", "release.jks"))
+                      storePassword = keystoreProps.getProperty("storePassword", "")
+                      keyAlias = keystoreProps.getProperty("keyAlias", "qingread")
+                      keyPassword = keystoreProps.getProperty("keyPassword", "")
+                  }
+              }
+          '''
+          txt = txt.replace("buildTypes {", signing_block + "\n    buildTypes {", 1)
+          txt = txt.replace(
+              'signingConfig = signingConfigs.getByName("debug")',
+              'signingConfig = signingConfigs.getByName("release")',
+              1,
+          )
+          kts.write_text(txt, encoding="utf-8")
+          PY
+          else
+            echo "::warning::ANDROID_KEYSTORE_B64 secret not set; falling back to ephemeral debug keystore (in-place update will not work across CI runs)."
+          fi
           flutter pub get
           dart run flutter_launcher_icons
           set +e
@@ -116,7 +163,9 @@ jobs:
             done
             exit $ANALYZE_RC
           fi
-          flutter build apk --release
+          BUILD_NUM=$((100 + GITHUB_RUN_NUMBER))
+          echo "Building Android APK with monotonic versionCode=$BUILD_NUM"
+          flutter build apk --release --build-number="$BUILD_NUM"
           cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/qingread-android.apk"
 
       - name: Upload Android APK
@@ -170,7 +219,8 @@ jobs:
         run: |
           flutter pub get
           dart run flutter_launcher_icons
-          flutter build ios --release --no-codesign
+          BUILD_NUM=$((100 + GITHUB_RUN_NUMBER))
+          flutter build ios --release --no-codesign --build-number="$BUILD_NUM"
           mkdir -p Payload
           cp -R build/ios/iphoneos/Runner.app Payload/
           zip -r -y "$GITHUB_WORKSPACE/qingread-ios-unsigned.ipa" Payload

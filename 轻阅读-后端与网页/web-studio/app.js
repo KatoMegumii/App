@@ -75,10 +75,64 @@ function progressPct(book) {
   return Math.min(100, Math.max(0, Math.round((cur / total) * 100)));
 }
 
+function originDotHtml(book) {
+  const b = bookBadge(book);
+  const cls = b.cls === 'manga' ? 'manga' : (b.cls === 'local' ? 'local' : 'online');
+  const tip = b.cls === 'manga' ? `漫画 (${b.text})` : (b.cls === 'local' ? `本地藏书 (${b.text})` : '网络连载');
+  return `<span class="origin-dot ${cls}" title="${esc(tip)}"></span>`;
+}
+
+function probeImageResolution(resolvedUrl) {
+  return new Promise(resolve => {
+    if (!resolvedUrl) { resolve(null); return; }
+    const img = new Image();
+    let done = false;
+    const finish = val => { if (!done) { done = true; resolve(val); } };
+    const timer = setTimeout(() => finish(null), 5000);
+    img.onload = () => {
+      clearTimeout(timer);
+      const w = img.naturalWidth || 0;
+      const h = img.naturalHeight || 0;
+      if (w < 60 || h < 80) { finish(null); return; }
+      const ratio = w / h;
+      const factor = (ratio >= 0.50 && ratio <= 0.88) ? 1.35 : (ratio > 1.25 ? 0.35 : 0.9);
+      finish({ width: w, height: h, score: w * h * factor });
+    };
+    img.onerror = () => { clearTimeout(timer); finish(null); };
+    img.src = resolvedUrl;
+  });
+}
+
+async function pickClearestCoverUrl(candidates) {
+  const seen = new Set();
+  const list = [];
+  for (const c of candidates) {
+    const raw = (c?.coverUrl || '').trim();
+    if (!raw) continue;
+    const hd = api.upgradeHdCoverUrl(raw);
+    if (seen.has(hd)) continue;
+    seen.add(hd);
+    list.push({ raw: hd, origin: c.origin || '' });
+    if (list.length >= 10) break;
+  }
+  if (list.length === 0) return null;
+  const probed = await Promise.all(list.map(async item => {
+    const resolved = api.resolveImageUrl(item.raw, item.origin);
+    const meta = await probeImageResolution(resolved);
+    return meta ? { ...item, ...meta } : null;
+  }));
+  let best = null;
+  for (const p of probed) {
+    if (p && (!best || p.score > best.score)) best = p;
+  }
+  return best;
+}
+
 function renderCover(book, opts = {}) {
-  const rawCover = book.customCoverUrl || book.coverUrl || '';
-  const src = rawCover ? api.resolveImageUrl(rawCover, book.origin || '') : '';
-  const badge = opts.hideBadge ? null : bookBadge(book);
+  const rawCover = (book.customCoverUrl || book.coverUrl || '').trim();
+  const hdRaw = rawCover ? api.upgradeHdCoverUrl(rawCover) : '';
+  const src = hdRaw ? api.resolveImageUrl(hdRaw, book.origin || '') : '';
+  const origSrc = (rawCover && hdRaw !== rawCover) ? api.resolveImageUrl(rawCover, book.origin || '') : '';
   const pct = opts.hideProgress ? 0 : progressPct(book);
   const bg = hashPalette(book.name || book.title || '');
   const title = book.name || book.title || '未命名';
@@ -87,7 +141,7 @@ function renderCover(book, opts = {}) {
   return `
     <div class="book-cover-frame">
       ${src
-        ? `<img class="book-cover-img" src="${esc(src)}" loading="lazy" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
+        ? `<img class="book-cover-img" src="${esc(src)}" ${origSrc ? `data-fb="${esc(origSrc)}"` : ''} loading="lazy" alt="" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb){const f=this.dataset.fb;this.dataset.fb='';this.src=f;}else{this.style.display='none';this.nextElementSibling.style.display='flex';}">
            <div class="book-cover-fallback" style="display:none;background:${bg};">
              <div class="fallback-title">${esc(title)}</div>
              <div class="fallback-author">${esc(author || '私人藏书')}</div>
@@ -96,7 +150,6 @@ function renderCover(book, opts = {}) {
              <div class="fallback-title">${esc(title)}</div>
              <div class="fallback-author">${esc(author || '私人藏书')}</div>
            </div>`}
-      ${badge ? `<span class="cover-badge ${badge.cls}">${esc(badge.text)}</span>` : ''}
       ${opts.showMenu ? `<button class="book-quick-menu" data-book-menu="${esc(book.bookUrl)}" title="更多操作">${ICONS.more}</button>` : ''}
       ${pct > 0 ? `<div class="cover-progress-bar"><span style="width:${pct}%"></span></div>` : ''}
     </div>`;
@@ -454,17 +507,54 @@ async function openSearchModal() {
     onlineResults = [];
     renderSearch();
 
+    const grouped = new Map();
+    const rebuildGrouped = () => {
+      const ql = q.toLowerCase();
+      const arr = [];
+      for (const items of grouped.values()) {
+        const primary = { ...items[0] };
+        const bestKnown = items._bestHdCover || primary.coverUrl || items.find(x => x.coverUrl)?.coverUrl || '';
+        if (bestKnown) primary.coverUrl = api.upgradeHdCoverUrl(bestKnown);
+        primary._sourceCount = items.length;
+        arr.push(primary);
+      }
+      arr.sort((a, b) => {
+        const ae = (a.name || '').toLowerCase() === ql ? 1 : 0;
+        const be = (b.name || '').toLowerCase() === ql ? 1 : 0;
+        if (ae !== be) return be - ae;
+        return (b._sourceCount || 1) - (a._sourceCount || 1);
+      });
+      onlineResults = arr;
+    };
+
     await Promise.allSettled(targets.map(async s => {
       try {
         const res = await api.searchBook(s.bookSourceUrl, q, 1);
         if (Array.isArray(res) && res.length > 0) {
-          onlineResults.push(...res.slice(0, 8));
+          for (const item of res.slice(0, 10)) {
+            const key = `${(item.name || '').trim()}||${(item.author || '').trim()}`;
+            if (!grouped.has(key)) grouped.set(key, []);
+            grouped.get(key).push(item);
+          }
+          rebuildGrouped();
           renderSearch();
         }
       } catch {}
     }));
     searching = false;
+    rebuildGrouped();
     renderSearch();
+
+    // Auto-select the sharpest HD cover across all sources for top search results
+    const topGroups = Array.from(grouped.values()).slice(0, 14);
+    await Promise.allSettled(topGroups.map(async items => {
+      const best = await pickClearestCoverUrl(items);
+      if (best && best.raw) {
+        items._bestHdCover = best.raw;
+      }
+    }));
+    rebuildGrouped();
+    if (document.getElementById('global-search-input')) renderSearch();
   };
 
   renderSearch();
@@ -629,7 +719,8 @@ function openBookDetailModal(book) {
               ${book.bookgroup ? `<span class="tag">${esc(book.bookgroup)}</span>` : ''}
               <span class="tag">已读 ${pct}% (${(book.durChapterIndex || 0) + 1}/${book.totalChapterNum || 0})</span>
             </div>
-            <div style="font-size:12.5px;color:var(--ink-3);">当前进度：${esc(book.durChapterTitle || '尚未阅读')}</div>
+            <div style="font-size:12.5px;color:var(--ink-3);margin-bottom:10px;">当前进度：${esc(book.durChapterTitle || '尚未阅读')}</div>
+            <button class="btn btn-sm btn-secondary" id="detail-hd-cover-btn">✨ 自动匹配最高清封面</button>
           </div>
         </div>
         <div style="font-size:13.5px;line-height:1.75;color:var(--ink-2);background:var(--surface-soft);padding:14px 16px;border-radius:12px;margin-bottom:16px;max-height:160px;overflow-y:auto;">
@@ -659,6 +750,50 @@ function openBookDetailModal(book) {
       closeModal();
       openBookInReader(book);
     });
+    const hdCoverBtn = modal.querySelector('#detail-hd-cover-btn');
+    if (hdCoverBtn) {
+      hdCoverBtn.addEventListener('click', async () => {
+        hdCoverBtn.disabled = true;
+        hdCoverBtn.textContent = '正在全源筛选最清晰封面…';
+        try {
+          if (state.sources.length === 0) {
+            state.sources = await api.getBookSources().catch(() => []);
+          }
+          const srcs = state.sources.filter(s => s.enabled).slice(0, 14);
+          const candidates = [];
+          if (book.coverUrl) candidates.push({ coverUrl: book.coverUrl, origin: book.origin || '' });
+          const kw = (book.name || '').trim();
+          await Promise.allSettled(srcs.map(async s => {
+            try {
+              const list = await api.searchBook(s.bookSourceUrl, kw, 1);
+              for (const item of (list || [])) {
+                if (item.coverUrl && ((item.name || '').includes(kw) || kw.includes(item.name || ''))) {
+                  candidates.push(item);
+                }
+              }
+            } catch {}
+          }));
+          const best = await pickClearestCoverUrl(candidates);
+          if (!best) {
+            toast('未找到更高清的可用封面');
+            hdCoverBtn.disabled = false;
+            hdCoverBtn.textContent = '✨ 自动匹配最高清封面';
+            return;
+          }
+          const updated = { ...book, coverUrl: best.raw, customCoverUrl: best.raw };
+          await api.saveBookInfo(updated);
+          book.coverUrl = best.raw;
+          book.customCoverUrl = best.raw;
+          toast(`已换为最清晰封面（${best.width}×${best.height}）`);
+          refreshShelf();
+          openBookDetailModal(book);
+        } catch (e) {
+          toast(e.message || '匹配高清封面失败');
+          hdCoverBtn.disabled = false;
+          hdCoverBtn.textContent = '✨ 自动匹配最高清封面';
+        }
+      });
+    }
     const archBtn = modal.querySelector('#detail-archive-btn');
     if (archBtn) {
       archBtn.addEventListener('click', () => { closeModal(); openArchiveModal(book); });
@@ -833,7 +968,11 @@ function renderShelfView() {
           ${renderCover(hero, { hideProgress: true })}
         </div>
         <div class="hero-info">
-          <div class="hero-eyebrow">继续阅读 · 最近翻阅</div>
+          <div class="hero-eyebrow" style="display:inline-flex;align-items:center;gap:7px;">
+            <span>继续阅读 · 最近翻阅</span>
+            ${originDotHtml(hero)}
+            <span style="color:var(--ink-3);font-weight:600;letter-spacing:0;">${esc(bookBadge(hero).text)}</span>
+          </div>
           <h2 class="hero-title">${esc(hero.name)}</h2>
           <p class="hero-sub">${esc(hero.author || '未知作者')} · ${esc(hero.durChapterTitle || '准备开始阅读')}</p>
           <div class="hero-progress-row">
@@ -890,7 +1029,7 @@ function renderShelfView() {
           <div class="book-card" data-open-book="${esc(b.bookUrl)}" data-ctx-book="${esc(b.bookUrl)}">
             ${renderCover(b, { showMenu: true })}
             <div class="book-title">${esc(b.name)}</div>
-            <div class="book-meta">${esc(b.author || '未知作者')} · ${progressPct(b)}%</div>
+            <div class="book-meta">${originDotHtml(b)}<span class="book-meta-text">${esc(b.author || '未知作者')} · ${progressPct(b)}%</span></div>
           </div>`).join('')}
       </div>`
     : `<div class="book-list">
@@ -998,8 +1137,11 @@ function renderWarehouseView() {
               <div class="book-card" data-nas-open="${esc(it.path)}">
                 ${renderCover(pseudo, { hideProgress: !it.inShelf })}
                 <div class="book-title">${esc(pseudo.name)}</div>
-                <div class="book-meta" style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                  <span style="overflow:hidden;text-overflow:ellipsis;">${it.inShelf ? '✓ 已在书架' : esc(pseudo.author || (it.format || '').toUpperCase())}</span>
+                <div class="book-meta" style="justify-content:space-between;gap:6px;">
+                  <span style="display:inline-flex;align-items:center;gap:5px;overflow:hidden;min-width:0;flex:1;">
+                    ${originDotHtml(pseudo)}
+                    <span class="book-meta-text">${esc(bookBadge(pseudo).text)} · ${it.inShelf ? '已在书架' : esc(pseudo.author || formatSize(it.size))}</span>
+                  </span>
                   <span style="display:inline-flex;gap:4px;flex-shrink:0;">
                     ${it.isDir ? `<button class="btn btn-sm btn-ghost" style="padding:1px 5px;font-size:11px;" data-nas-enter="${esc(it.path)}" title="进入目录">目录</button>` : ''}
                     ${!it.isDir ? `<a class="btn btn-sm btn-ghost" style="padding:1px 5px;font-size:11px;color:var(--ink-3);" href="${api.libraryDownloadUrl(it.path)}" data-stop-prop title="下载原文件">↓</a>` : ''}

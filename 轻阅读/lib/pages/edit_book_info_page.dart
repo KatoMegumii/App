@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../models/models.dart';
+import '../services/cover_cache_service.dart';
 import '../state/app_state.dart';
 import '../widgets/book_cover.dart';
 
@@ -29,6 +30,7 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
   bool _searchingCovers = false;
   bool _uploadingCover = false;
   List<BookItem> _coverCandidates = [];
+  final Map<String, CoverResolution> _coverResolutions = {};
 
   @override
   void initState() {
@@ -70,6 +72,7 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
     setState(() {
       _searchingCovers = true;
       _coverCandidates = [];
+      _coverResolutions.clear();
     });
 
     final seenCovers = <String>{};
@@ -90,15 +93,17 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
             page: 1,
           );
           for (final item in items) {
-            final cover = item.coverUrl.trim();
-            if (cover.isEmpty || seenCovers.contains(cover)) continue;
+            final rawCover = item.coverUrl.trim();
+            if (rawCover.isEmpty) continue;
+            final cover = CoverCacheService.upgradeToHdUrl(rawCover);
+            if (seenCovers.contains(cover)) continue;
             final nameMatch = item.name.contains(keyword) ||
                 keyword.contains(item.name);
             final authorMatch = authorFilter.isEmpty ||
                 item.author.toLowerCase().contains(authorFilter);
             if (nameMatch || authorMatch) {
               seenCovers.add(cover);
-              found.add(item);
+              found.add(item.copyWith(coverUrl: cover));
             }
           }
           if (mounted) {
@@ -111,6 +116,50 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
     }
 
     await Future.wait(List.generate(5, (_) => worker()));
+
+    // Measure actual pixel resolution of every candidate, sort sharpest first,
+    // and automatically apply the clearest cover by default.
+    if (mounted && found.isNotEmpty) {
+      await Future.wait(
+        found.take(16).map((cand) async {
+          final resolved = widget.appState.resolveCover(cand.coverUrl);
+          final res =
+              await CoverCacheService.instance.probeCoverResolution(resolved);
+          if (res != null && mounted) {
+            _coverResolutions[cand.coverUrl] = res;
+          }
+        }),
+      );
+      found.sort((a, b) {
+        final sa = _coverResolutions[a.coverUrl]?.score ?? 0;
+        final sb = _coverResolutions[b.coverUrl]?.score ?? 0;
+        return sb.compareTo(sa);
+      });
+      if (mounted) {
+        final best = found.first;
+        final bestRes = _coverResolutions[best.coverUrl];
+        setState(() {
+          _coverCandidates = List<BookItem>.from(found);
+          _coverCtrl.text = best.coverUrl;
+          if (_authorCtrl.text.trim().isEmpty && best.author.isNotEmpty) {
+            _authorCtrl.text = best.author;
+          }
+          if (_introCtrl.text.trim().isEmpty && best.intro.isNotEmpty) {
+            _introCtrl.text = best.intro;
+          }
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              bestRes != null
+                  ? '已默认选用最清晰封面（${bestRes.label}，共 ${found.length} 个候选按清晰度排序）'
+                  : '已自动匹配 ${found.length} 个候选封面并默认填入最佳项',
+            ),
+          ),
+        );
+      }
+    }
+
     if (mounted) {
       setState(() => _searchingCovers = false);
       if (found.isEmpty) {
@@ -299,7 +348,7 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
           if (_coverCandidates.isNotEmpty) ...[
             const SizedBox(height: 14),
             Text(
-              '点选匹配到的封面（点击自动填入，还可同步简介）',
+              '已按清晰度从高到低排序并默认选中最清晰封面（可点选切换）',
               style: Theme.of(context)
                   .textTheme
                   .labelMedium
@@ -307,7 +356,7 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
             ),
             const SizedBox(height: 8),
             SizedBox(
-              height: 142,
+              height: 154,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: _coverCandidates.length,
@@ -315,6 +364,7 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
                 itemBuilder: (_, idx) {
                   final cand = _coverCandidates[idx];
                   final selected = _coverCtrl.text.trim() == cand.coverUrl.trim();
+                  final res = _coverResolutions[cand.coverUrl];
                   return InkWell(
                     borderRadius: BorderRadius.circular(12),
                     onTap: () {
@@ -331,7 +381,7 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
                       });
                     },
                     child: Container(
-                      width: 86,
+                      width: 88,
                       padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(12),
@@ -355,10 +405,22 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            cand.originName.isEmpty ? cand.name : cand.originName,
+                            res != null
+                                ? res.label
+                                : (cand.originName.isEmpty
+                                    ? cand.name
+                                    : cand.originName),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 10),
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: res != null
+                                  ? FontWeight.w600
+                                  : FontWeight.normal,
+                              color: selected
+                                  ? cs.primary
+                                  : cs.onSurfaceVariant,
+                            ),
                           ),
                         ],
                       ),

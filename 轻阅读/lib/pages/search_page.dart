@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/models.dart';
+import '../services/cover_cache_service.dart';
 import '../state/app_state.dart';
 import '../theme/studio_theme.dart';
 import '../widgets/book_cover.dart';
@@ -18,6 +19,8 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   final TextEditingController _queryCtrl = TextEditingController();
   final Map<String, List<BookItem>> _grouped = {};
+  final Map<String, String> _bestCovers = {};
+  final Map<String, int> _probedCoverCount = {};
   List<GroupedSearchResult> _results = [];
 
   bool _searching = false;
@@ -61,6 +64,8 @@ class _SearchPageState extends State<SearchPage> {
 
     setState(() {
       _grouped.clear();
+      _bestCovers.clear();
+      _probedCoverCount.clear();
       _results = [];
       _searching = true;
       _completedSources = 0;
@@ -103,13 +108,58 @@ class _SearchPageState extends State<SearchPage> {
       setState(() {
         _searching = false;
       });
+      // Final HD cover pass for top visible results once all sources finish.
+      _scheduleHdCoverProbes(query, runId, topLimit: 24);
     }
   }
 
-  void _rebuildSortedResults(String query) {
+  void _scheduleHdCoverProbes(String query, int runId, {int topLimit = 12}) {
+    final entries = _grouped.entries.take(topLimit).toList();
+    for (final entry in entries) {
+      final key = entry.key;
+      final coverUrls = entry.value
+          .map((e) => e.coverUrl.trim())
+          .where((u) => u.isNotEmpty)
+          .toSet()
+          .toList();
+      if (coverUrls.isEmpty) continue;
+      if (_probedCoverCount[key] == coverUrls.length) continue;
+      _probedCoverCount[key] = coverUrls.length;
+
+      CoverCacheService.instance
+          .pickClearestCover(
+        coverUrls,
+        resolveUrl: widget.appState.resolveCover,
+        maxCandidates: 8,
+      )
+          .then((best) {
+        if (!mounted || runId != _searchRunId || best == null) return;
+        if (_bestCovers[key] != best.rawUrl) {
+          _bestCovers[key] = best.rawUrl;
+          _rebuildSortedResults(query, triggerProbe: false);
+        }
+      });
+    }
+  }
+
+  void _rebuildSortedResults(String query, {bool triggerProbe = true}) {
     final lower = query.toLowerCase();
-    final list = _grouped.values.map((items) {
-      return GroupedSearchResult(primary: items.first, sources: items);
+    final list = _grouped.entries.map((entry) {
+      final items = entry.value;
+      final bestCover = _bestCovers[entry.key];
+      final rawFirst = items.first;
+      final firstNonEmptyCover = rawFirst.coverUrl.trim().isNotEmpty
+          ? CoverCacheService.upgradeToHdUrl(rawFirst.coverUrl)
+          : items
+              .map((e) => e.coverUrl.trim())
+              .firstWhere((u) => u.isNotEmpty, orElse: () => '');
+      final chosenCover = (bestCover != null && bestCover.isNotEmpty)
+          ? bestCover
+          : firstNonEmptyCover;
+      final primary = chosenCover.isNotEmpty && chosenCover != rawFirst.coverUrl
+          ? rawFirst.copyWith(coverUrl: chosenCover)
+          : rawFirst;
+      return GroupedSearchResult(primary: primary, sources: items);
     }).toList();
 
     list.sort((a, b) {
@@ -125,6 +175,10 @@ class _SearchPageState extends State<SearchPage> {
     setState(() {
       _results = list;
     });
+
+    if (triggerProbe) {
+      _scheduleHdCoverProbes(query, _searchRunId, topLimit: 10);
+    }
   }
 
   @override
