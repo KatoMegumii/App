@@ -139,8 +139,6 @@ class _BookCoverState extends State<BookCover> {
       bottomRight: Radius.circular(widget.borderRadius),
     );
 
-    final pct = widget.progress?.clamp(0.0, 1.0);
-
     return Container(
       width: widget.width,
       height: widget.height,
@@ -238,25 +236,6 @@ class _BookCoverState extends State<BookCover> {
                 ),
               ),
             ),
-
-            // Sleek hairline bottom reading progress bar
-            if (pct != null && pct > 0)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: Container(
-                  height: 2.5,
-                  color: Colors.black.withValues(alpha: 0.24),
-                  alignment: Alignment.centerLeft,
-                  child: FractionallySizedBox(
-                    widthFactor: pct,
-                    child: Container(
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                  ),
-                ),
-              ),
           ],
         ),
       ),
