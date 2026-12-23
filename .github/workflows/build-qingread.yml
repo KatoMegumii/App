@@ -104,7 +104,17 @@ jobs:
         run: |
           flutter pub get
           dart run flutter_launcher_icons
-          flutter analyze --no-fatal-infos
+          set +e
+          ANALYZE_OUT=$(flutter analyze --no-fatal-infos 2>&1)
+          ANALYZE_RC=$?
+          set -e
+          echo "$ANALYZE_OUT"
+          if [ $ANALYZE_RC -ne 0 ]; then
+            echo "$ANALYZE_OUT" | grep -iE "(warning|error)" | head -n 30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit $ANALYZE_RC
+          fi
           flutter build apk --release
           cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/qingread-android.apk"
 
