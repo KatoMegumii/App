@@ -273,14 +273,13 @@ class StudioTheme {
         trackVisibility: const WidgetStatePropertyAll(false),
         interactive: true,
       ),
-      pageTransitionsTheme: const PageTransitionsTheme(
-        builders: {
-          TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
-          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
-        },
-      ),
+      pageTransitionsTheme: isWin
+          ? const PageTransitionsTheme(
+              builders: {
+                TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
+              },
+            )
+          : null,
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: base.surfaceSoft,
