@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 
-/// 轻阅读视觉色板（深色纯净中性不发黄，主强调色动态跟随用户所选主题色）
+/// 轻阅读视觉色板：暗色与浅色表面均融入当前主题色的克制微调（告别千篇一律发黄或死板纯灰）
 class StudioPalette {
   final Color bg;
   final Color sidebar;
@@ -33,79 +33,105 @@ class StudioPalette {
     required this.danger,
   });
 
-  static const lightPaper = StudioPalette(
-    bg: Color(0xFFFAF8F5),
-    sidebar: Color(0xFFF3EFEA),
-    surface: Color(0xFFFFFFFF),
-    surfaceSoft: Color(0xFFF4F1EC),
-    ink: Color(0xFF1E1C1A),
-    ink2: Color(0xFF605B55),
-    ink3: Color(0xFF918B84),
-    border: Color(0x141E1C1A),
-    accent: Color(0xFF9E5436),
-    accentSoft: Color(0x1C9E5436),
-    sage: Color(0xFF3B6B58),
-    sageSoft: Color(0x1F3B6B58),
-    danger: Color(0xFFC0453E),
-  );
+  static StudioPalette fromAccent({
+    required Brightness brightness,
+    required Color accent,
+  }) {
+    final isDark = brightness == Brightness.dark;
+    if (isDark) {
+      // 深色底融合 5%~11% 当前主题色，形成克制有氛围的深色书房质感（如午夜蓝黑 / 松墨黑 / 绯炭黑）
+      final bg = Color.alphaBlend(
+        accent.withValues(alpha: 0.055),
+        const Color(0xFF0F1013),
+      );
+      final sidebar = Color.alphaBlend(
+        accent.withValues(alpha: 0.075),
+        const Color(0xFF141519),
+      );
+      final surface = Color.alphaBlend(
+        accent.withValues(alpha: 0.095),
+        const Color(0xFF1A1C21),
+      );
+      final surfaceSoft = Color.alphaBlend(
+        accent.withValues(alpha: 0.125),
+        const Color(0xFF21242A),
+      );
+      final ink = Color.alphaBlend(
+        accent.withValues(alpha: 0.04),
+        const Color(0xFFF1F3F6),
+      );
+      final ink2 = Color.alphaBlend(
+        accent.withValues(alpha: 0.06),
+        const Color(0xFFA2A8B4),
+      );
+      final ink3 = Color.alphaBlend(
+        accent.withValues(alpha: 0.06),
+        const Color(0xFF6E7584),
+      );
+      return StudioPalette(
+        bg: bg,
+        sidebar: sidebar,
+        surface: surface,
+        surfaceSoft: surfaceSoft,
+        ink: ink,
+        ink2: ink2,
+        ink3: ink3,
+        border: ink.withValues(alpha: 0.095),
+        accent: accent,
+        accentSoft: accent.withValues(alpha: 0.22),
+        sage: const Color(0xFF5FA68B),
+        sageSoft: const Color(0x265FA68B),
+        danger: const Color(0xFFE56B6F),
+      );
+    }
 
-  static const lightNeutral = StudioPalette(
-    bg: Color(0xFFF7F8FA),
-    sidebar: Color(0xFFF0F2F5),
-    surface: Color(0xFFFFFFFF),
-    surfaceSoft: Color(0xFFF1F3F6),
-    ink: Color(0xFF181A1F),
-    ink2: Color(0xFF5A606B),
-    ink3: Color(0xFF8B929E),
-    border: Color(0x14181A1F),
-    accent: Color(0xFF3F51B5),
-    accentSoft: Color(0x1C3F51B5),
-    sage: Color(0xFF34735C),
-    sageSoft: Color(0x1F34735C),
-    danger: Color(0xFFC94646),
-  );
+    // 浅色底融合 3%~5.5% 当前主题色，保持通透纸感同时与主题色自然呼应
+    final bg = Color.alphaBlend(
+      accent.withValues(alpha: 0.032),
+      const Color(0xFFFAFAFA),
+    );
+    final sidebar = Color.alphaBlend(
+      accent.withValues(alpha: 0.058),
+      const Color(0xFFF3F3F5),
+    );
+    final surfaceSoft = Color.alphaBlend(
+      accent.withValues(alpha: 0.055),
+      const Color(0xFFF4F4F6),
+    );
+    final ink = Color.alphaBlend(
+      accent.withValues(alpha: 0.04),
+      const Color(0xFF1A1B1E),
+    );
+    final ink2 = Color.alphaBlend(
+      accent.withValues(alpha: 0.05),
+      const Color(0xFF5D616A),
+    );
+    final ink3 = Color.alphaBlend(
+      accent.withValues(alpha: 0.05),
+      const Color(0xFF8E939D),
+    );
+    return StudioPalette(
+      bg: bg,
+      sidebar: sidebar,
+      surface: const Color(0xFFFFFFFF),
+      surfaceSoft: surfaceSoft,
+      ink: ink,
+      ink2: ink2,
+      ink3: ink3,
+      border: ink.withValues(alpha: 0.085),
+      accent: accent,
+      accentSoft: accent.withValues(alpha: 0.12),
+      sage: const Color(0xFF3B6B58),
+      sageSoft: const Color(0x1F3B6B58),
+      danger: const Color(0xFFC0453E),
+    );
+  }
 
-  /// 纯净中性炭黑（彻底去除发黄/偏棕感，适配 OLED 与所有主题色）
-  static const darkNeutral = StudioPalette(
-    bg: Color(0xFF111214),
-    sidebar: Color(0xFF16181B),
-    surface: Color(0xFF1C1E22),
-    surfaceSoft: Color(0xFF23262B),
-    ink: Color(0xFFF0F2F5),
-    ink2: Color(0xFFA2A8B3),
-    ink3: Color(0xFF6E7582),
-    border: Color(0x18F0F2F5),
-    accent: Color(0xFFD68A65),
-    accentSoft: Color(0x26D68A65),
-    sage: Color(0xFF5FA68B),
-    sageSoft: Color(0x265FA68B),
-    danger: Color(0xFFE56B6F),
-  );
-
-  /// 动态从当前 Theme 读取主色，确保切换任意主题色时全站所有高亮同步变色
   static StudioPalette of(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final cs = theme.colorScheme;
-    final isPaperLight = !isDark &&
-        theme.scaffoldBackgroundColor.toARGB32() == lightPaper.bg.toARGB32();
-    final base = isDark
-        ? darkNeutral
-        : (isPaperLight ? lightPaper : lightNeutral);
-    return StudioPalette(
-      bg: base.bg,
-      sidebar: base.sidebar,
-      surface: base.surface,
-      surfaceSoft: base.surfaceSoft,
-      ink: base.ink,
-      ink2: base.ink2,
-      ink3: base.ink3,
-      border: base.border,
-      accent: cs.primary,
-      accentSoft: cs.primary.withValues(alpha: isDark ? 0.22 : 0.12),
-      sage: base.sage,
-      sageSoft: base.sageSoft,
-      danger: cs.error,
+    return fromAccent(
+      brightness: theme.brightness,
+      accent: theme.colorScheme.primary,
     );
   }
 }
@@ -117,22 +143,23 @@ class StudioTheme {
     required bool useDefaultPaperAccent,
   }) {
     final isDark = brightness == Brightness.dark;
-    final base = isDark
-        ? StudioPalette.darkNeutral
-        : (useDefaultPaperAccent
-            ? StudioPalette.lightPaper
-            : StudioPalette.lightNeutral);
-
-    final effectiveAccent = isDark && useDefaultPaperAccent
-        ? const Color(0xFFD68A65)
-        : (useDefaultPaperAccent ? StudioPalette.lightPaper.accent : accentColor);
+    final rawSeed = useDefaultPaperAccent
+        ? const Color(0xFF9E5436)
+        : accentColor;
 
     final seeded = ColorScheme.fromSeed(
-      seedColor: effectiveAccent,
+      seedColor: rawSeed,
       brightness: brightness,
     );
 
-    final primaryTone = isDark ? seeded.primary : effectiveAccent;
+    final primaryTone = isDark
+        ? (useDefaultPaperAccent ? const Color(0xFFD68A65) : seeded.primary)
+        : rawSeed;
+
+    final base = StudioPalette.fromAccent(
+      brightness: brightness,
+      accent: primaryTone,
+    );
 
     final colorScheme = seeded.copyWith(
       primary: primaryTone,
