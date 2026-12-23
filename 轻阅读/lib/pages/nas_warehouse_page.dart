@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../models/models.dart';
@@ -514,67 +515,12 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
                     final coverUrl = item.coverUrl.isNotEmpty
                         ? widget.appState.resolveCover(item.coverUrl)
                         : '';
-                    return GestureDetector(
+                    return _NasGridCard(
+                      item: item,
+                      coverUrl: coverUrl,
+                      sizeLabel: _formatSize(item.size),
                       onTap: () => _openItem(item),
-                      onLongPress: () => _showItemActions(item),
-                      onSecondaryTap: () => _showItemActions(item),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: LayoutBuilder(
-                              builder: (_, box) => BookCover(
-                                imageUrl: coverUrl,
-                                title: item.displayTitle,
-                                author: item.author.isNotEmpty
-                                    ? item.author
-                                    : _formatSize(item.size),
-                                width: box.maxWidth,
-                                height: box.maxHeight,
-                                progress: item.inShelf && item.totalChapterNum > 0
-                                    ? ((item.durChapterIndex + 1) / item.totalChapterNum)
-                                    : null,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            item.displayTitle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: p.ink,
-                              height: 1.25,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Row(
-                            children: [
-                              BookOriginDot(
-                                isLocal: true,
-                                isManga: item.isManga,
-                                localColor: p.sage,
-                                mangaColor: p.accent,
-                                onlineColor: p.ink3,
-                              ),
-                              const SizedBox(width: 5),
-                              Expanded(
-                                child: Text(
-                                  '${item.formatBadge} · ${item.inShelf ? "已在书架" : (item.isDir ? (item.subMangaChapters > 0 ? "${item.subMangaChapters} 话" : "${item.directImageCount} 页") : _formatSize(item.size))}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: item.inShelf ? p.sage : p.ink3,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                      onActions: () => _showItemActions(item),
                     );
                   },
                 ),
@@ -647,6 +593,141 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
                 Navigator.pop(ctx);
                 _deleteItem(item);
               },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NasGridCard extends StatefulWidget {
+  final NasLibraryItem item;
+  final String coverUrl;
+  final String sizeLabel;
+  final VoidCallback onTap;
+  final VoidCallback onActions;
+
+  const _NasGridCard({
+    required this.item,
+    required this.coverUrl,
+    required this.sizeLabel,
+    required this.onTap,
+    required this.onActions,
+  });
+
+  @override
+  State<_NasGridCard> createState() => _NasGridCardState();
+}
+
+class _NasGridCardState extends State<_NasGridCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = StudioPalette.of(context);
+    final item = widget.item;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        onLongPress: widget.onActions,
+        onSecondaryTap: widget.onActions,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
+                transform: Matrix4.translationValues(0, _hovered ? -4 : 0, 0),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    LayoutBuilder(
+                      builder: (_, box) => BookCover(
+                        imageUrl: widget.coverUrl,
+                        title: item.displayTitle,
+                        author: item.author.isNotEmpty
+                            ? item.author
+                            : widget.sizeLabel,
+                        width: box.maxWidth,
+                        height: box.maxHeight,
+                        progress: item.inShelf && item.totalChapterNum > 0
+                            ? ((item.durChapterIndex + 1) /
+                                item.totalChapterNum)
+                            : null,
+                      ),
+                    ),
+                    if (Platform.isWindows)
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: AnimatedOpacity(
+                          duration: const Duration(milliseconds: 140),
+                          opacity: _hovered ? 1.0 : 0.0,
+                          child: IgnorePointer(
+                            ignoring: !_hovered,
+                            child: GestureDetector(
+                              onTap: widget.onActions,
+                              child: Container(
+                                width: 26,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.65),
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: const Icon(
+                                  Icons.more_horiz_rounded,
+                                  size: 16,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              item.displayTitle,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: _hovered ? p.accent : p.ink,
+                height: 1.25,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Row(
+              children: [
+                BookOriginDot(
+                  isLocal: true,
+                  isManga: item.isManga,
+                  localColor: p.sage,
+                  mangaColor: p.accent,
+                  onlineColor: p.ink3,
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    '${item.formatBadge} · ${item.inShelf ? "已在书架" : (item.isDir ? (item.subMangaChapters > 0 ? "${item.subMangaChapters} 话" : "${item.directImageCount} 页") : widget.sizeLabel)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: item.inShelf ? p.sage : p.ink3,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),

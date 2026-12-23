@@ -256,6 +256,31 @@ class StudioTheme {
         }),
       ),
       dividerTheme: DividerThemeData(color: base.border, thickness: 1, space: 1),
+      scrollbarTheme: ScrollbarThemeData(
+        thickness: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.hovered) ? 7.0 : 5.0,
+        ),
+        radius: const Radius.circular(99),
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.dragged)) {
+            return primaryTone.withValues(alpha: 0.65);
+          }
+          if (states.contains(WidgetState.hovered)) {
+            return base.ink3.withValues(alpha: 0.55);
+          }
+          return base.ink3.withValues(alpha: 0.28);
+        }),
+        trackVisibility: const WidgetStatePropertyAll(false),
+        interactive: true,
+      ),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+        },
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: base.surfaceSoft,

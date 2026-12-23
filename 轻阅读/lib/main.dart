@@ -8,6 +8,7 @@ import 'pages/settings_page.dart';
 import 'services/display_rate_service.dart';
 import 'state/app_state.dart';
 import 'theme/studio_theme.dart';
+import 'widgets/windows_title_bar.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -91,6 +92,11 @@ class _QingReadRootState extends State<QingReadRoot>
                 accentColor: _appState.seedColor,
                 useDefaultPaperAccent: useDefaultPaper,
               ),
+              builder: (context, child) {
+                return WindowsWindowShell(
+                  child: child ?? const SizedBox.shrink(),
+                );
+              },
               home: !_appState.initialized
                   ? const Scaffold(
                       body: Center(child: CircularProgressIndicator()),
@@ -184,6 +190,7 @@ class _HomeShellState extends State<HomeShell> {
                         appState: widget.appState,
                         selectedIndex: _tabIndex,
                         onSelect: _switchTab,
+                        onOpenSearch: _openSearch,
                       ),
                       Expanded(
                         child: IndexedStack(
@@ -237,11 +244,13 @@ class _DesktopSidebar extends StatelessWidget {
   final AppState appState;
   final int selectedIndex;
   final ValueChanged<int> onSelect;
+  final VoidCallback onOpenSearch;
 
   const _DesktopSidebar({
     required this.appState,
     required this.selectedIndex,
     required this.onSelect,
+    required this.onOpenSearch,
   });
 
   @override
@@ -254,18 +263,21 @@ class _DesktopSidebar extends StatelessWidget {
       builder: (context, _) {
         final user = appState.server.username;
         return Container(
-          width: 228,
+          width: 232,
           decoration: BoxDecoration(
             color: p.sidebar,
-            border: Border(right: BorderSide(color: p.border)),
+            border: Border(
+              top: BorderSide(color: p.border.withValues(alpha: 0.6)),
+              right: BorderSide(color: p.border),
+            ),
           ),
-          padding: const EdgeInsets.fromLTRB(14, 20, 14, 16),
+          padding: const EdgeInsets.fromLTRB(14, 16, 14, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // Brand header with frosted-glass book logo
               Padding(
-                padding: const EdgeInsets.fromLTRB(8, 2, 8, 22),
+                padding: const EdgeInsets.fromLTRB(6, 0, 6, 16),
                 child: Row(
                   children: [
                     Container(
@@ -287,6 +299,7 @@ class _DesktopSidebar extends StatelessWidget {
                         child: Image.asset(
                           'assets/icon/app_icon.png',
                           fit: BoxFit.cover,
+                          filterQuality: FilterQuality.high,
                         ),
                       ),
                     ),
@@ -298,20 +311,75 @@ class _DesktopSidebar extends StatelessWidget {
                           Text(
                             '轻阅读',
                             style: TextStyle(
-                              fontSize: 17,
+                              fontSize: 16.5,
                               fontWeight: FontWeight.w700,
                               color: p.ink,
                               letterSpacing: 0.4,
                             ),
                           ),
                           Text(
-                            '私人书房 · NAS 仓库',
+                            '私人书房 · NAS 书库',
                             style: TextStyle(fontSize: 11, color: p.ink3),
                           ),
                         ],
                       ),
                     ),
                   ],
+                ),
+              ),
+              // Quick search pill (Ctrl+K)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 18),
+                child: Material(
+                  color: p.surface,
+                  borderRadius: BorderRadius.circular(11),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(11),
+                    onTap: onOpenSearch,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.search_rounded, size: 16, color: p.ink3),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '搜书架、书库或找书…',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: p.ink3),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.surfaceSoft,
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(color: p.border),
+                            ),
+                            child: Text(
+                              'Ctrl K',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w600,
+                                color: p.ink3,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
               Padding(
@@ -448,7 +516,7 @@ class _DesktopSidebar extends StatelessWidget {
   }
 }
 
-class _SidebarNavItem extends StatelessWidget {
+class _SidebarNavItem extends StatefulWidget {
   final IconData icon;
   final IconData selectedIcon;
   final String label;
@@ -466,59 +534,84 @@ class _SidebarNavItem extends StatelessWidget {
   });
 
   @override
+  State<_SidebarNavItem> createState() => _SidebarNavItemState();
+}
+
+class _SidebarNavItemState extends State<_SidebarNavItem> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
     final p = StudioPalette.of(context);
     final accent = Theme.of(context).colorScheme.primary;
+    final bg = widget.selected
+        ? p.surface
+        : (_hovered ? p.surface.withValues(alpha: 0.55) : Colors.transparent);
+
     return Padding(
-      padding: const EdgeInsets.only(bottom: 3),
-      child: Material(
-        color: selected ? p.surface : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: selected
-                ? BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: p.border),
-                  )
-                : null,
+      padding: const EdgeInsets.only(bottom: 4),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOut,
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                color: widget.selected ? p.border : Colors.transparent,
+              ),
+            ),
             child: Row(
               children: [
-                Icon(
-                  selected ? selectedIcon : icon,
-                  size: 19,
-                  color: selected ? accent : p.ink2,
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  width: 3,
+                  height: widget.selected ? 16 : 0,
+                  margin: const EdgeInsets.only(right: 8),
+                  decoration: BoxDecoration(
+                    color: accent,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
                 ),
-                const SizedBox(width: 11),
+                Icon(
+                  widget.selected ? widget.selectedIcon : widget.icon,
+                  size: 18,
+                  color: widget.selected ? accent : p.ink2,
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    label,
+                    widget.label,
                     style: TextStyle(
                       fontSize: 13.5,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      color: selected ? accent : p.ink2,
+                      fontWeight:
+                          widget.selected ? FontWeight.w600 : FontWeight.w500,
+                      color: widget.selected ? p.ink : p.ink2,
                     ),
                   ),
                 ),
-                if (badge != null)
+                if (widget.badge != null)
                   Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
                     decoration: BoxDecoration(
-                      color: selected
-                          ? accent.withValues(alpha: 0.13)
+                      color: widget.selected
+                          ? accent.withValues(alpha: 0.14)
                           : p.surfaceSoft,
                       borderRadius: BorderRadius.circular(99),
                     ),
                     child: Text(
-                      badge!,
+                      widget.badge!,
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
-                        color: selected ? accent : p.ink3,
+                        color: widget.selected ? accent : p.ink3,
                       ),
                     ),
                   ),

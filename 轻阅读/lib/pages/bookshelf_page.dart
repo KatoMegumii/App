@@ -1047,9 +1047,10 @@ class _BookshelfPageState extends State<BookshelfPage> {
     final p = StudioPalette.of(context);
     final pct = (hero.readProgressRatio * 100).round();
     final isWide = MediaQuery.sizeOf(context).width >= 600;
+    final hPad = MediaQuery.sizeOf(context).width >= 900 ? 24.0 : 16.0;
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-      padding: EdgeInsets.all(isWide ? 20 : 14),
+      margin: EdgeInsets.fromLTRB(hPad, 10, hPad, 16),
+      padding: EdgeInsets.all(isWide ? 22 : 14),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
@@ -1271,16 +1272,17 @@ class _BookshelfPageState extends State<BookshelfPage> {
           } else {
             effectiveCols = state.gridColumns;
           }
+          final hPad = width >= 900 ? 24.0 : 16.0;
           return CustomScrollView(
             slivers: [
               if (hero != null) SliverToBoxAdapter(child: _buildHeroCard(hero)),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
+                padding: EdgeInsets.fromLTRB(hPad, 6, hPad, 28),
                 sliver: SliverGrid(
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: effectiveCols,
-                    mainAxisSpacing: 18,
-                    crossAxisSpacing: 16,
+                    mainAxisSpacing: 20,
+                    crossAxisSpacing: 18,
                     childAspectRatio: effectiveCols >= 4 ? 0.55 : 0.57,
                   ),
                   delegate: SliverChildBuilderDelegate(
@@ -1297,6 +1299,9 @@ class _BookshelfPageState extends State<BookshelfPage> {
                         onSecondaryTapDown: Platform.isWindows
                             ? (d) =>
                                 _showDesktopBookContextMenu(book, d.globalPosition)
+                            : null,
+                        onQuickMenuTap: Platform.isWindows
+                            ? (pos) => _showDesktopBookContextMenu(book, pos)
                             : null,
                       );
                     },
@@ -1339,13 +1344,14 @@ class _BookshelfPageState extends State<BookshelfPage> {
   }
 }
 
-class _GridBookCard extends StatelessWidget {
+class _GridBookCard extends StatefulWidget {
   final BookItem book;
   final bool isPinned;
   final String coverUrl;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final GestureTapDownCallback? onSecondaryTapDown;
+  final ValueChanged<Offset>? onQuickMenuTap;
 
   const _GridBookCard({
     required this.book,
@@ -1354,91 +1360,145 @@ class _GridBookCard extends StatelessWidget {
     required this.onTap,
     required this.onLongPress,
     this.onSecondaryTapDown,
+    this.onQuickMenuTap,
   });
+
+  @override
+  State<_GridBookCard> createState() => _GridBookCardState();
+}
+
+class _GridBookCardState extends State<_GridBookCard> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final p = StudioPalette.of(context);
+    final book = widget.book;
     final pct = (book.readProgressRatio * 100).round();
     final authorText = book.author.trim().isEmpty ? '未知作者' : book.author.trim();
 
-    return GestureDetector(
-      onSecondaryTapDown: onSecondaryTapDown,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        borderRadius: BorderRadius.circular(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: LayoutBuilder(
-                builder: (_, constraints) {
-                  return BookCover(
-                    imageUrl: coverUrl,
-                    title: book.name,
-                    author: book.author,
-                    width: constraints.maxWidth,
-                    height: constraints.maxHeight,
-                    borderRadius: 10,
-                    progress: book.readProgressRatio,
-                  );
-                },
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onSecondaryTapDown: widget.onSecondaryTapDown,
+        child: InkWell(
+          onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
+          hoverColor: Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
+                  transform: Matrix4.translationValues(0, _hovered ? -4 : 0, 0),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      LayoutBuilder(
+                        builder: (_, constraints) {
+                          return BookCover(
+                            imageUrl: widget.coverUrl,
+                            title: book.name,
+                            author: book.author,
+                            width: constraints.maxWidth,
+                            height: constraints.maxHeight,
+                            borderRadius: 10,
+                            progress: book.readProgressRatio,
+                          );
+                        },
+                      ),
+                      if (widget.onQuickMenuTap != null)
+                        Positioned(
+                          top: 6,
+                          right: 6,
+                          child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 140),
+                            opacity: _hovered ? 1.0 : 0.0,
+                            child: IgnorePointer(
+                              ignoring: !_hovered,
+                              child: GestureDetector(
+                                onTapDown: (d) =>
+                                    widget.onQuickMenuTap!(d.globalPosition),
+                                child: Container(
+                                  width: 26,
+                                  height: 26,
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.65),
+                                    borderRadius: BorderRadius.circular(7),
+                                  ),
+                                  child: const Icon(
+                                    Icons.more_horiz_rounded,
+                                    size: 16,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (isPinned) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2, right: 3),
-                    child: Icon(
-                      Icons.push_pin_rounded,
-                      size: 12,
-                      color: p.accent,
+              const SizedBox(height: 8),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (widget.isPinned) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2, right: 3),
+                      child: Icon(
+                        Icons.push_pin_rounded,
+                        size: 12,
+                        color: p.accent,
+                      ),
+                    ),
+                  ],
+                  Expanded(
+                    child: Text(
+                      book.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: _hovered ? p.accent : p.ink,
+                            height: 1.25,
+                          ),
                     ),
                   ),
                 ],
-                Expanded(
-                  child: Text(
-                    book.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: p.ink,
-                          height: 1.25,
-                        ),
+              ),
+              const SizedBox(height: 3),
+              Row(
+                children: [
+                  BookOriginDot(
+                    isLocal: book.isLocal,
+                    isManga: book.isManga,
+                    localColor: p.sage,
+                    mangaColor: p.accent,
+                    onlineColor: p.ink3,
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 3),
-            Row(
-              children: [
-                BookOriginDot(
-                  isLocal: book.isLocal,
-                  isManga: book.isManga,
-                  localColor: p.sage,
-                  mangaColor: p.accent,
-                  onlineColor: p.ink3,
-                ),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    '$authorText · $pct%',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: p.ink3,
-                          fontSize: 11.5,
-                        ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      '$authorText · $pct%',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: p.ink3,
+                            fontSize: 11.5,
+                          ),
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

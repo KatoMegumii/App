@@ -184,6 +184,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     _sessionStart = DateTime.now();
     _setImmersive(true);
     WinWindowService.setTitleBarHidden(true);
+    WinWindowService.readerImmersiveMode.value = true;
     DisplayRateService.instance.setReadingScene(true);
     _initReader();
     _loadBookmarks();
@@ -208,7 +209,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     widget.appState.recordReadingTime(book: _book, addedSeconds: elapsed);
     _syncProgressToNas(notifyBookshelf: true);
     _setImmersive(false);
-    WinWindowService.setTitleBarHidden(false);
+    WinWindowService.readerImmersiveMode.value = false;
     DisplayRateService.instance.setReadingScene(false);
     _pageController?.dispose();
     _scrollController.dispose();
