@@ -41,6 +41,15 @@ class ReadApiService {
     final cover = rawCoverUrl.trim();
     if (cover.isEmpty) return '';
     final normalizedBase = normalizeBaseUrl(baseUrl);
+    if (cover.startsWith('http//')) {
+      return '$normalizedBase/${cover.substring('http//'.length)}';
+    }
+    if (cover.startsWith('https//')) {
+      return '$normalizedBase/${cover.substring('https//'.length)}';
+    }
+    if (cover.startsWith('http/')) {
+      return '$normalizedBase/${cover.substring('http/'.length).replaceFirst(RegExp(r'^/+'), '')}';
+    }
     if (cover.startsWith('baseurl/')) {
       return '$normalizedBase/${cover.substring('baseurl/'.length)}';
     }
@@ -48,6 +57,64 @@ class ReadApiService {
       return '$normalizedBase$cover';
     }
     return cover;
+  }
+
+  /// 解析正文 <img src="..."> 中的图片地址与可选 Legado headers（如 url,{"headers":{...}}）
+  ({String url, Map<String, String> headers}) resolveContentImage(
+    String baseUrl,
+    String rawSrc,
+  ) {
+    var src = rawSrc.trim();
+    final headers = <String, String>{};
+    if (src.isEmpty) return (url: '', headers: headers);
+
+    final optMatch = RegExp(r',\s*(\{[\s\S]*\})\s*$').firstMatch(src);
+    if (optMatch != null) {
+      final jsonPart = optMatch.group(1) ?? '';
+      src = src.substring(0, optMatch.start).trim();
+      try {
+        final decoded = jsonDecode(jsonPart);
+        if (decoded is Map && decoded['headers'] is Map) {
+          (decoded['headers'] as Map).forEach((k, v) {
+            if (k != null && v != null) {
+              headers[k.toString()] = v.toString();
+            }
+          });
+        }
+      } catch (_) {}
+    }
+
+    final resolved = resolveCoverUrl(baseUrl, src);
+    return (url: resolved, headers: headers);
+  }
+
+  String _wsBaseUrl(String baseUrl) {
+    var url = normalizeBaseUrl(baseUrl);
+    if (url.startsWith('https://')) {
+      return 'wss://${url.substring('https://'.length)}';
+    }
+    if (url.startsWith('http://')) {
+      return 'ws://${url.substring('http://'.length)}';
+    }
+    return 'ws://$url';
+  }
+
+  String buildDebugWsUrl({
+    required String baseUrl,
+    required String accessToken,
+  }) {
+    return '${_wsBaseUrl(baseUrl)}/api/$apiVersion/debug?id=${Uri.encodeQueryComponent(accessToken)}';
+  }
+
+  String buildCheckDebugWsUrl({
+    required String baseUrl,
+    required String accessToken,
+    required String checkId,
+  }) {
+    return '${_wsBaseUrl(baseUrl)}/api/$apiVersion/checkdebug'
+        '?id=${Uri.encodeQueryComponent(accessToken)}'
+        '&checkid=${Uri.encodeQueryComponent(checkId)}'
+        '&detail=1';
   }
 
   Uri _buildUri(String baseUrl, String path, [Map<String, String>? query]) {
@@ -509,7 +576,8 @@ class ReadApiService {
       'bookSourceUrl': bookSourceUrl,
       'url': url,
       'index': index.toString(),
-      'type': forceRefresh ? '1' : '0',
+      // 先通过 /fetchBookContent 清掉后端缓存，这里始终传 type=0 确保后端正常执行净化替换规则
+      'type': '0',
       'bookname': bookName,
       'useReplaceRule': useReplaceRule ? '1' : '0',
     });
@@ -890,6 +958,87 @@ class ReadApiService {
       'accessToken': accessToken,
       'id': id,
     });
+  }
+
+  Future<String> getBookSourceRawJson({
+    required String baseUrl,
+    required String accessToken,
+    required String sourceUrl,
+  }) async {
+    final data = await _get(baseUrl, '/getbookSources', {
+      'accessToken': accessToken,
+      'id': sourceUrl,
+    });
+    if (data is Map && data['json'] != null) {
+      return data['json'].toString();
+    }
+    throw ApiException('未获取到书源原始 JSON');
+  }
+
+  Future<void> editBookSourceJson({
+    required String baseUrl,
+    required String accessToken,
+    required String oldSourceUrl,
+    required String rawJson,
+  }) async {
+    await _postJson(
+      baseUrl,
+      '/editbookSources',
+      {'accessToken': accessToken},
+      {
+        'id': oldSourceUrl,
+        'json': rawJson,
+      },
+    );
+  }
+
+  Future<void> batchToggleBookSources({
+    required String baseUrl,
+    required String accessToken,
+    required List<String> sourceUrls,
+    required bool enabled,
+  }) async {
+    if (sourceUrls.isEmpty) return;
+    await _postJson(
+      baseUrl,
+      enabled ? '/startbookSources' : '/stopbookSources',
+      {'accessToken': accessToken},
+      sourceUrls,
+    );
+  }
+
+  Future<Map<String, dynamic>> debugBookSourceHttp({
+    required String baseUrl,
+    required String accessToken,
+    String? sourceUrl,
+    required String key,
+    String? rawSourceJson,
+  }) async {
+    final data = await _postJson(
+      baseUrl,
+      '/debugSource',
+      {'accessToken': accessToken},
+      {
+        if (sourceUrl != null && sourceUrl.isNotEmpty) 'url': sourceUrl,
+        'key': key,
+        if (rawSourceJson != null && rawSourceJson.isNotEmpty)
+          'sourceJson': rawSourceJson,
+      },
+      timeout: const Duration(seconds: 90),
+    );
+    if (data is Map<String, dynamic>) return data;
+    return {};
+  }
+
+  Future<Map<String, dynamic>> getCdpStatus({
+    required String baseUrl,
+    required String accessToken,
+  }) async {
+    final data = await _get(baseUrl, '/cdpStatus', {
+      'accessToken': accessToken,
+    });
+    if (data is Map<String, dynamic>) return data;
+    return {'available': false};
   }
 
   Future<String> importReplaceRulesJson({

@@ -152,10 +152,13 @@ class _ReplaceRulePageState extends State<ReplaceRulePage> {
                           isEnabled: editing?.isEnabled ?? true,
                         ),
                       );
+                      await widget.appState.offlineCache
+                          .clearAllChapterTextCaches();
                       await _loadRules();
                       if (mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('净化规则已同步到 NAS')),
+                          const SnackBar(
+                              content: Text('净化规则已同步到 NAS，已清理本地旧正文缓存')),
                         );
                       }
                     } catch (e) {
@@ -223,6 +226,7 @@ class _ReplaceRulePageState extends State<ReplaceRulePage> {
                   accessToken: s.accessToken,
                   rawJson: raw,
                 );
+                await widget.appState.offlineCache.clearAllChapterTextCaches();
                 await _loadRules();
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -323,6 +327,8 @@ class _ReplaceRulePageState extends State<ReplaceRulePage> {
                                   id: rule.id,
                                   enabled: val,
                                 );
+                                await widget.appState.offlineCache
+                                    .clearAllChapterTextCaches();
                                 await _loadRules();
                               } catch (_) {}
                             },
@@ -355,6 +361,8 @@ class _ReplaceRulePageState extends State<ReplaceRulePage> {
                                   accessToken: s.accessToken,
                                   id: rule.id,
                                 );
+                                await widget.appState.offlineCache
+                                    .clearAllChapterTextCaches();
                                 await _loadRules();
                               } catch (e) {
                                 if (mounted) {

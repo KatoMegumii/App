@@ -189,7 +189,7 @@ class SettingsPage extends StatelessWidget {
                 const ListTile(
                   leading: Icon(Icons.info_outline_rounded),
                   title: Text('轻阅读 MD3'),
-                  subtitle: Text('v1.2.0 · 适配 autobcb/read 3.4.1 (/api/5)'),
+                  subtitle: Text('v2.0.0 · EPUB 图文 / 书源调试 / WebView 引擎'),
                 ),
                 const Divider(height: 1, indent: 56),
                 ListTile(

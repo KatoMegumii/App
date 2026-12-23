@@ -404,7 +404,17 @@ class AppState extends ChangeNotifier {
       accessToken: server.accessToken,
       book: book,
     );
+    // 同步清理客户端本地章节正文、插图缓存与封面缓存
+    await offlineCache.clearBookCache(book.bookUrl);
+    final resolvedCover = resolveCover(book.coverUrl);
+    if (resolvedCover.isNotEmpty) {
+      await CoverCacheService.instance.removeCachedUrl(resolvedCover);
+    }
     bookshelf.removeWhere((b) => b.bookUrl == book.bookUrl);
+    if (pinnedBookUrls.remove(book.bookUrl)) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_kPinnedBooksKey, pinnedBookUrls.toList());
+    }
     _scheduleSaveLibrarySnapshot();
     notifyListeners();
   }

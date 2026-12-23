@@ -103,6 +103,7 @@ class BookExportService {
   Future<ExportResult> exportEpub({
     required BookItem book,
     required String resolvedCoverUrl,
+    String baseUrl = '',
     List<ChapterItem>? fallbackChapters,
   }) async {
     final items = await _loadCachedChapters(book, fallbackChapters);
@@ -160,6 +161,8 @@ h1, h2 { text-align: left; font-weight: bold; margin-bottom: 1em; }
 p { text-indent: 2em; margin: 0.6em 0; text-align: justify; }
 .cover { text-align: center; margin: 0; padding: 0; }
 .cover img { max-width: 100%; max-height: 95vh; }
+.illus { text-align: center; margin: 0.8em 0; text-indent: 0; }
+.illus img { max-width: 100%; height: auto; }
 .meta { text-indent: 0; color: #555; font-size: 0.9em; }
 ''';
     _addTextFile(archive, 'OEBPS/style.css', css);
@@ -224,7 +227,38 @@ p { text-indent: 2em; margin: 0.6em 0; text-align: justify; }
       <content src="Text/info.xhtml"/>
     </navPoint>''');
 
-    // Chapters
+    // Chapters (supporting embedded <img> illustrations)
+    final imgTagRegex = RegExp(
+      r'''<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["'][^>]*>''',
+      caseSensitive: false,
+    );
+    var imgCounter = 0;
+    final normBase = baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+
+    String resolveImgUrl(String raw) {
+      var s = raw.trim();
+      final optIdx = s.indexOf(',{');
+      if (optIdx > 0) s = s.substring(0, optIdx).trim();
+      if (s.startsWith('http//')) {
+        return normBase.isNotEmpty ? '$normBase/${s.substring(6)}' : s;
+      }
+      if (s.startsWith('https//')) {
+        return normBase.isNotEmpty ? '$normBase/${s.substring(7)}' : s;
+      }
+      if (s.startsWith('http/')) {
+        return normBase.isNotEmpty
+            ? '$normBase/${s.substring(5).replaceFirst(RegExp(r'^/+'), '')}'
+            : s;
+      }
+      if (s.startsWith('baseurl/')) {
+        return normBase.isNotEmpty ? '$normBase/${s.substring(8)}' : s;
+      }
+      if (s.startsWith('/')) {
+        return normBase.isNotEmpty ? '$normBase$s' : s;
+      }
+      return s;
+    }
+
     for (var i = 0; i < items.length; i++) {
       final entry = items[i];
       final chTitleEsc = _escapeXml(entry.chapter.title);
@@ -235,7 +269,67 @@ p { text-indent: 2em; margin: 0.6em 0; text-align: justify; }
           .map((e) => e.trim())
           .where((e) => e.isNotEmpty);
       for (final line in lines) {
-        bodyBuf.writeln('  <p>${_escapeXml(line)}</p>');
+        final matches = imgTagRegex.allMatches(line).toList();
+        if (matches.isEmpty) {
+          bodyBuf.writeln('  <p>${_escapeXml(line)}</p>');
+          continue;
+        }
+        var lastEnd = 0;
+        for (final m in matches) {
+          final before = line.substring(lastEnd, m.start).trim();
+          if (before.isNotEmpty) {
+            bodyBuf.writeln('  <p>${_escapeXml(before)}</p>');
+          }
+          final rawSrc = m.group(1) ?? '';
+          final resolved = resolveImgUrl(rawSrc);
+          if (resolved.startsWith('http://') || resolved.startsWith('https://')) {
+            try {
+              final cachedFile = await cache.getOrFetchBookImage(
+                bookUrl: book.bookUrl,
+                imageUrl: resolved,
+              );
+              if (cachedFile != null && await cachedFile.exists()) {
+                final imgBytes = await cachedFile.readAsBytes();
+                if (imgBytes.isNotEmpty) {
+                  var ext = 'jpg';
+                  var mediaType = 'image/jpeg';
+                  if (imgBytes.length >= 4 &&
+                      imgBytes[0] == 0x89 &&
+                      imgBytes[1] == 0x50) {
+                    ext = 'png';
+                    mediaType = 'image/png';
+                  } else if (imgBytes.length >= 4 &&
+                      imgBytes[0] == 0x47 &&
+                      imgBytes[1] == 0x49) {
+                    ext = 'gif';
+                    mediaType = 'image/gif';
+                  } else if (imgBytes.length >= 12 &&
+                      imgBytes[8] == 0x57 &&
+                      imgBytes[9] == 0x45) {
+                    ext = 'webp';
+                    mediaType = 'image/webp';
+                  }
+                  final imgId = 'img_${imgCounter++}';
+                  final imgHref = 'Images/$imgId.$ext';
+                  archive.addFile(
+                    ArchiveFile('OEBPS/$imgHref', imgBytes.length, imgBytes),
+                  );
+                  manifest.writeln(
+                    '    <item id="$imgId" href="$imgHref" media-type="$mediaType"/>',
+                  );
+                  bodyBuf.writeln(
+                    '  <div class="illus"><img src="../$imgHref" alt=""/></div>',
+                  );
+                }
+              }
+            } catch (_) {}
+          }
+          lastEnd = m.end;
+        }
+        final tail = line.substring(lastEnd).trim();
+        if (tail.isNotEmpty) {
+          bodyBuf.writeln('  <p>${_escapeXml(tail)}</p>');
+        }
       }
 
       final chHtml = '''<?xml version="1.0" encoding="utf-8"?>

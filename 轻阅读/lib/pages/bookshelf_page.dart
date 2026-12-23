@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../models/models.dart';
+import '../services/offline_cache_service.dart';
 import '../state/app_state.dart';
 import '../widgets/book_cover.dart';
 import 'book_detail_page.dart';
@@ -237,6 +238,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
               ? await widget.appState.exporter.exportEpub(
                   book: book,
                   resolvedCoverUrl: widget.appState.resolveCover(book.coverUrl),
+                  baseUrl: widget.appState.server.baseUrl,
                 )
               : await widget.appState.exporter.exportTxt(book: book));
       final savedPath = await FilePicker.platform.saveFile(
@@ -495,147 +497,343 @@ class _BookshelfPageState extends State<BookshelfPage> {
     );
   }
 
+  Future<void> _confirmRemoveBook(BookItem book) async {
+    final localBytes =
+        await widget.appState.offlineCache.getBookCacheSizeBytes(book.bookUrl);
+    if (!mounted) return;
+    final sizeLabel = OfflineCacheService.formatBytes(localBytes);
+    final isLocalBook = book.origin == 'loc_book';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('移出书架并清理空间'),
+        content: Text(
+          '确定要将《${book.name}》移出书架吗？\n\n'
+          '• 客户端：同步清理本书离线缓存与插图（$sizeLabel）及本地封面\n'
+          '• NAS 端：同步清理书籍缓存、书签、提取的插图'
+          '${isLocalBook ? "及上传的原始电子书文件" : ""}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认移出'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await widget.appState.removeBookFromShelf(book);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已移出《${book.name}》并清理双端缓存空间')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('移出失败: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _refreshSingleBook(BookItem book) async {
+    final s = widget.appState.server;
+    if (!s.isValid) return;
+    try {
+      await widget.appState.api.refreshBook(
+        baseUrl: s.baseUrl,
+        accessToken: s.accessToken,
+        bookUrl: book.bookUrl,
+      );
+      await widget.appState.refreshAll();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已刷新《${book.name}》')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('刷新失败: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _showDesktopBookContextMenu(
+    BookItem book,
+    Offset globalPosition,
+  ) async {
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (overlay == null) {
+      _showBookActions(book);
+      return;
+    }
+    final isPinned = widget.appState.isPinned(book.bookUrl);
+    final cs = Theme.of(context).colorScheme;
+    final selected = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        const PopupMenuItem(
+          value: 'read',
+          child: Row(
+            children: [
+              Icon(Icons.menu_book_rounded, size: 18),
+              SizedBox(width: 10),
+              Text('继续阅读'),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: 'pin',
+          child: Row(
+            children: [
+              Icon(
+                isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                size: 18,
+              ),
+              const SizedBox(width: 10),
+              Text(isPinned ? '取消置顶' : '置顶书籍'),
+            ],
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'edit',
+          child: Row(
+            children: [
+              Icon(Icons.edit_note_rounded, size: 18),
+              SizedBox(width: 10),
+              Text('编辑书名/作者与封面'),
+            ],
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'export',
+          child: Row(
+            children: [
+              Icon(Icons.ios_share_rounded, size: 18),
+              SizedBox(width: 10),
+              Text('导出本地缓存 (MOBI / EPUB / TXT)'),
+            ],
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'detail',
+          child: Row(
+            children: [
+              Icon(Icons.info_outline_rounded, size: 18),
+              SizedBox(width: 10),
+              Text('书籍详情与换源'),
+            ],
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'group',
+          child: Row(
+            children: [
+              Icon(Icons.drive_file_move_outlined, size: 18),
+              SizedBox(width: 10),
+              Text('修改书籍分组'),
+            ],
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'refresh',
+          child: Row(
+            children: [
+              Icon(Icons.refresh_rounded, size: 18),
+              SizedBox(width: 10),
+              Text('刷新书籍目录'),
+            ],
+          ),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'delete',
+          child: Row(
+            children: [
+              Icon(Icons.delete_outline_rounded, size: 18, color: cs.error),
+              const SizedBox(width: 10),
+              Text(
+                '移出书架（清理双端空间）',
+                style: TextStyle(color: cs.error, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (!mounted || selected == null) return;
+    switch (selected) {
+      case 'read':
+        _openReader(book);
+      case 'pin':
+        await widget.appState.togglePinBook(book.bookUrl);
+      case 'edit':
+        _openEditInfo(book);
+      case 'export':
+        await _showExportBookDialog(book);
+      case 'detail':
+        _openDetail(book);
+      case 'group':
+        _showMoveGroupDialog(book);
+      case 'refresh':
+        await _refreshSingleBook(book);
+      case 'delete':
+        await _confirmRemoveBook(book);
+    }
+  }
+
   void _showBookActions(BookItem book) {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
         return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: BookCover(
-                  imageUrl: widget.appState.resolveCover(book.coverUrl),
-                  title: book.name,
-                  author: book.author,
-                  width: 44,
-                  height: 60,
-                  borderRadius: 8,
-                ),
-                title: Text(
-                  book.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                subtitle: Text(
-                  '${book.author.isEmpty ? "未知作者" : book.author} · ${book.originName}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.82,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    leading: BookCover(
+                      imageUrl: widget.appState.resolveCover(book.coverUrl),
+                      title: book.name,
+                      author: book.author,
+                      width: 44,
+                      height: 60,
+                      borderRadius: 8,
+                    ),
+                    title: Text(
+                      book.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(
+                      '${book.author.isEmpty ? "未知作者" : book.author} · ${book.originName}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: cs.errorContainer,
+                        foregroundColor: cs.onErrorContainer,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _confirmRemoveBook(book);
+                      },
+                      icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                      label: const Text('移出书架'),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.menu_book_rounded),
+                    title: const Text('继续阅读'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openReader(book);
+                    },
+                  ),
+                  ListTile(
+                    leading: Icon(
+                      widget.appState.isPinned(book.bookUrl)
+                          ? Icons.push_pin_rounded
+                          : Icons.push_pin_outlined,
+                    ),
+                    title: Text(
+                      widget.appState.isPinned(book.bookUrl) ? '取消置顶' : '置顶书籍',
+                    ),
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await widget.appState.togglePinBook(book.bookUrl);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.edit_note_rounded),
+                    title: const Text('编辑书名/作者与封面'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openEditInfo(book);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.ios_share_rounded),
+                    title: const Text('导出本地缓存 (MOBI / EPUB / TXT)'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showExportBookDialog(book);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.info_outline_rounded),
+                    title: const Text('书籍详情与换源'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openDetail(book);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.drive_file_move_outlined),
+                    title: const Text('修改书籍分组'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showMoveGroupDialog(book);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.refresh_rounded),
+                    title: const Text('刷新书籍目录'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _refreshSingleBook(book);
+                    },
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: Icon(
+                      Icons.delete_outline_rounded,
+                      color: cs.error,
+                    ),
+                    title: Text(
+                      '移出书架（清理双端缓存与文件）',
+                      style: TextStyle(
+                        color: cs.error,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _confirmRemoveBook(book);
+                    },
+                  ),
+                ],
               ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.menu_book_rounded),
-                title: const Text('继续阅读'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _openReader(book);
-                },
-              ),
-              ListTile(
-                leading: Icon(
-                  widget.appState.isPinned(book.bookUrl)
-                      ? Icons.push_pin_rounded
-                      : Icons.push_pin_outlined,
-                ),
-                title: Text(
-                  widget.appState.isPinned(book.bookUrl) ? '取消置顶' : '置顶书籍',
-                ),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  await widget.appState.togglePinBook(book.bookUrl);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.edit_note_rounded),
-                title: const Text('编辑书名/作者与封面'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _openEditInfo(book);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.ios_share_rounded),
-                title: const Text('导出本地缓存 (MOBI / EPUB / TXT)'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _showExportBookDialog(book);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.info_outline_rounded),
-                title: const Text('书籍详情与换源'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _openDetail(book);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.drive_file_move_outlined),
-                title: const Text('修改书籍分组'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _showMoveGroupDialog(book);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.refresh_rounded),
-                title: const Text('刷新书籍目录'),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  final s = widget.appState.server;
-                  if (!s.isValid) return;
-                  try {
-                    await widget.appState.api.refreshBook(
-                      baseUrl: s.baseUrl,
-                      accessToken: s.accessToken,
-                      bookUrl: book.bookUrl,
-                    );
-                    await widget.appState.refreshAll();
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('已刷新《${book.name}》')),
-                      );
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('刷新失败: $e')),
-                      );
-                    }
-                  }
-                },
-              ),
-              ListTile(
-                leading: Icon(
-                  Icons.delete_outline_rounded,
-                  color: Theme.of(context).colorScheme.error,
-                ),
-                title: Text(
-                  '移出书架',
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  try {
-                    await widget.appState.removeBookFromShelf(book);
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('已移出《${book.name}》')),
-                      );
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('移出失败: $e')),
-                      );
-                    }
-                  }
-                },
-              ),
-            ],
+            ),
           ),
         );
       },
@@ -834,7 +1032,12 @@ class _BookshelfPageState extends State<BookshelfPage> {
                 isPinned: state.isPinned(book.bookUrl),
                 coverUrl: state.resolveCover(book.coverUrl),
                 onTap: () => _openReader(book),
-                onLongPress: () => _showBookActions(book),
+                onLongPress: Platform.isWindows
+                    ? null
+                    : () => _showBookActions(book),
+                onSecondaryTapDown: Platform.isWindows
+                    ? (d) => _showDesktopBookContextMenu(book, d.globalPosition)
+                    : null,
               );
             },
           );
@@ -853,7 +1056,11 @@ class _BookshelfPageState extends State<BookshelfPage> {
           isPinned: state.isPinned(book.bookUrl),
           coverUrl: state.resolveCover(book.coverUrl),
           onTap: () => _openReader(book),
-          onLongPress: () => _showBookActions(book),
+          onLongPress:
+              Platform.isWindows ? null : () => _showBookActions(book),
+          onSecondaryTapDown: Platform.isWindows
+              ? (d) => _showDesktopBookContextMenu(book, d.globalPosition)
+              : null,
         );
       },
     );
@@ -865,7 +1072,8 @@ class _GridBookCard extends StatelessWidget {
   final bool isPinned;
   final String coverUrl;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final VoidCallback? onLongPress;
+  final GestureTapDownCallback? onSecondaryTapDown;
 
   const _GridBookCard({
     required this.book,
@@ -873,6 +1081,7 @@ class _GridBookCard extends StatelessWidget {
     required this.coverUrl,
     required this.onTap,
     required this.onLongPress,
+    this.onSecondaryTapDown,
   });
 
   @override
@@ -880,94 +1089,97 @@ class _GridBookCard extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final unread = book.unreadCount;
 
-    return InkWell(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      borderRadius: BorderRadius.circular(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                LayoutBuilder(
-                  builder: (_, constraints) {
-                    return BookCover(
-                      imageUrl: coverUrl,
-                      title: book.name,
-                      author: book.author,
-                      width: constraints.maxWidth,
-                      height: constraints.maxHeight,
-                      borderRadius: 14,
-                    );
-                  },
-                ),
-                if (isPinned)
-                  Positioned(
-                    top: 6,
-                    left: 6,
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: cs.tertiaryContainer.withValues(alpha: 0.92),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(
-                        Icons.push_pin_rounded,
-                        size: 12,
-                        color: cs.onTertiaryContainer,
-                      ),
-                    ),
+    return GestureDetector(
+      onSecondaryTapDown: onSecondaryTapDown,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        borderRadius: BorderRadius.circular(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  LayoutBuilder(
+                    builder: (_, constraints) {
+                      return BookCover(
+                        imageUrl: coverUrl,
+                        title: book.name,
+                        author: book.author,
+                        width: constraints.maxWidth,
+                        height: constraints.maxHeight,
+                        borderRadius: 14,
+                      );
+                    },
                   ),
-                if (unread > 0)
-                  Positioned(
-                    top: 6,
-                    right: 6,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: cs.primary,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        unread > 99 ? '99+' : '$unread',
-                        style: TextStyle(
-                          color: cs.onPrimary,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
+                  if (isPinned)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: cs.tertiaryContainer.withValues(alpha: 0.92),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Icon(
+                          Icons.push_pin_rounded,
+                          size: 12,
+                          color: cs.onTertiaryContainer,
                         ),
                       ),
                     ),
-                  ),
-              ],
+                  if (unread > 0)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: cs.primary,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          unread > 99 ? '99+' : '$unread',
+                          style: TextStyle(
+                            color: cs.onPrimary,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            book.name,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  height: 1.2,
-                ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            book.durChapterTitle.isNotEmpty
-                ? book.durChapterTitle
-                : (book.author.isNotEmpty ? book.author : '未开始阅读'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: cs.onSurfaceVariant,
-                ),
-          ),
-        ],
+            const SizedBox(height: 8),
+            Text(
+              book.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    height: 1.2,
+                  ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              book.durChapterTitle.isNotEmpty
+                  ? book.durChapterTitle
+                  : (book.author.isNotEmpty ? book.author : '未开始阅读'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -978,7 +1190,8 @@ class _ListBookCard extends StatelessWidget {
   final bool isPinned;
   final String coverUrl;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final VoidCallback? onLongPress;
+  final GestureTapDownCallback? onSecondaryTapDown;
 
   const _ListBookCard({
     required this.book,
@@ -986,6 +1199,7 @@ class _ListBookCard extends StatelessWidget {
     required this.coverUrl,
     required this.onTap,
     required this.onLongPress,
+    this.onSecondaryTapDown,
   });
 
   @override
@@ -993,106 +1207,112 @@ class _ListBookCard extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final unread = book.unreadCount;
 
-    return Card(
-      elevation: 0,
-      color: cs.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        borderRadius: BorderRadius.circular(18),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              BookCover(
-                imageUrl: coverUrl,
-                title: book.name,
-                author: book.author,
-                width: 64,
-                height: 88,
-                borderRadius: 12,
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        if (isPinned) ...[
-                          Icon(
-                            Icons.push_pin_rounded,
-                            size: 14,
-                            color: cs.primary,
-                          ),
-                          const SizedBox(width: 4),
-                        ],
-                        Expanded(
-                          child: Text(
-                            book.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                        if (unread > 0)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
+    return GestureDetector(
+      onSecondaryTapDown: onSecondaryTapDown,
+      child: Card(
+        elevation: 0,
+        color: cs.surfaceContainerLow,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          borderRadius: BorderRadius.circular(18),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                BookCover(
+                  imageUrl: coverUrl,
+                  title: book.name,
+                  author: book.author,
+                  width: 64,
+                  height: 88,
+                  borderRadius: 12,
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          if (isPinned) ...[
+                            Icon(
+                              Icons.push_pin_rounded,
+                              size: 14,
+                              color: cs.primary,
                             ),
-                            decoration: BoxDecoration(
-                              color: cs.primaryContainer,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          Expanded(
                             child: Text(
-                              unread > 99 ? '99+' : '$unread',
-                              style: TextStyle(
-                                color: cs.onPrimaryContainer,
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
+                              book.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          if (unread > 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: cs.primaryContainer,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                unread > 99 ? '99+' : '$unread',
+                                style: TextStyle(
+                                  color: cs.onPrimaryContainer,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      book.author.isEmpty
-                          ? book.originName
-                          : '${book.author} · ${book.originName}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: cs.onSurfaceVariant,
-                          ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '读至: ${book.durChapterTitle.isEmpty ? "尚未开始" : book.durChapterTitle}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    if (book.latestChapterTitle.isNotEmpty) ...[
-                      const SizedBox(height: 2),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
                       Text(
-                        '最新: ${book.latestChapterTitle}',
+                        book.author.isEmpty
+                            ? book.originName
+                            : '${book.author} · ${book.originName}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
                               color: cs.onSurfaceVariant,
                             ),
                       ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '读至: ${book.durChapterTitle.isEmpty ? "尚未开始" : book.durChapterTitle}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      if (book.latestChapterTitle.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          '最新: ${book.latestChapterTitle}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelSmall
+                              ?.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

@@ -64,11 +64,14 @@
 | `lib/services/font_manager.dart` | 本地 `.ttf`/`.otf` 与网络字体下载，通过 `FontLoader` 动态注册，支持 NAS `/setitem` 分片多端同步。 |
 | `lib/services/offline_cache_service.dart` | 本地磁盘缓存目录与章节正文，支持断网回退阅读。 |
 | `lib/services/book_export_service.dart` | 本地缓存导出 **Kindle 原生 `.mobi`（MOBI 6 + EXTH + EBOK + 封面 + filepos 目录）**、标准 **`.epub`**、**`.txt`**。 |
-| `lib/pages/bookshelf_page.dart` | 书架：**不含「全部」「未读」标签**（只显示自定义分组）；支持 2/3/4 列网格或列表、排序、置顶、本地书上传、编辑书名/作者联网搜封面、导出缓存书。 |
+| `lib/pages/bookshelf_page.dart` | 书架：**不含「全部」「未读」标签**（只显示自定义分组）；支持 2/3/4 列网格或列表、排序、置顶、本地书上传、编辑书名/作者联网搜封面、导出缓存书、移动端长按/Windows 右键菜单与双端清理移出书架。 |
 | `lib/pages/edit_book_info_page.dart` | 编辑书名/作者/简介/封面，支持聚合搜书源封面图与相册传图。 |
-| `lib/pages/source_management_page.dart` | 书源管理：启停、置顶、单删/批删、**小圆形 `+` 号 FAB**、顶部入口进「源仓库」。 |
+| `lib/pages/source_management_page.dart` | 书源管理：启停、置顶、单删/批删、**单源调试入口**、**批量测活入口**、Windows 右键菜单、**小圆形 `+` 号 FAB**、顶部入口进「源仓库」。 |
+| `lib/pages/source_debug_page.dart` | 书源实时调试与内置 JSON 编辑器：对接 `/api/5/debug` WebSocket 与 `/api/5/debugSource` HTTP（支持未保存 JSON 试跑）、显示 NAS CDP Headless WebView 状态、一键复制 AI 调试报告。 |
+| `lib/pages/source_check_page.dart` | 书源批量测活：对接 `/api/5/checkdebug` WebSocket，实时显示耗时与失效原因，支持一键停用/删除失效源。 |
 | `lib/pages/source_warehouse_page.dart` | 原生 MD3 源仓库浏览器（`yckceo.com`），**默认打开 `shuyuans` 书源合集页**，支持一键整包导入 NAS，可切到单个书源。 |
-| `lib/pages/reader_page.dart` | 核心阅读器：视口内精确逐段分页（`TextScaler.noScaling` + `WidgetSpan` 精确 2/4 字缩进 + 1px 步进段距）、自定义字体仿粗体、**38% 高度透明背景实时预览设置面板**、3×3 九宫格点击区、4 格底部菜单（日/夜间合并在「背景/主题」内）、长按段落一键去广告、离线缓存与导出、报错页支持点击呼出菜单与一键换源。 |
+| `lib/pages/reader_page.dart` | 核心阅读器：图文混排逐段分页（支持 EPUB/网文 `<img>` 插图、离线图片缓存、点击全屏双指缩放保存、漫画/多图章节自动无缝瀑布流）、`TextScaler.noScaling` + `WidgetSpan` 精确 2/4 字缩进 + 1px 步进段距、自定义字体仿粗体、**38% 高度透明背景实时预览设置面板**、3×3 九宫格点击区、4 格底部菜单、长按段落一键去广告、离线缓存与带图 EPUB/MOBI 导出、报错页支持点击呼出菜单与一键换源。 |
+| `lib/widgets/reader_image_block.dart` | 正文插图块组件与全屏双指缩放/保存预览页，支持深色主题柔光适配与断网本地缓存。 |
 | `lib/pages/settings_page.dart` | 「我的」一级页：服务器卡片（带 WebSocket 绿点状态）、**直接展示 16 周 GitHub 风格阅读热力图卡片**、二级入口「外观与主题」「净化替换规则」。 |
 | `lib/pages/appearance_settings_page.dart` | 二级「外观与主题」页：深浅色 + 12 种预设 MD3 种子色 + HSL/HEX 自定义主题色与实时调色盘预览。 |
 | `lib/pages/replace_rule_page.dart` | NAS 服务器净化替换规则管理。 |

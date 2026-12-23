@@ -1,9 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
+import 'source_check_page.dart';
+import 'source_debug_page.dart';
 import 'source_warehouse_page.dart';
 
 class SourceManagementPage extends StatefulWidget {
@@ -419,6 +422,20 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
         label: const Text('源仓库'),
       ),
       IconButton(
+        tooltip: '批量测活/校验',
+        icon: const Icon(Icons.fact_check_outlined),
+        onPressed: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => SourceCheckPage(
+                appState: widget.appState,
+                sources: widget.appState.sources,
+              ),
+            ),
+          );
+        },
+      ),
+      IconButton(
         tooltip: '批量管理',
         icon: const Icon(Icons.checklist_rounded),
         onPressed: () => setState(() => _multiSelect = true),
@@ -527,17 +544,184 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
                           final src = filtered[idx];
                           final checked = _selectedUrls.contains(src.url);
 
-                          return Card(
-                            elevation: 0,
-                            color: cs.surfaceContainerLow,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            child: ListTile(
-                              leading: _multiSelect
-                                  ? Checkbox(
-                                      value: checked,
-                                      onChanged: (_) {
+                          return GestureDetector(
+                            onSecondaryTapDown: Platform.isWindows && !_multiSelect
+                                ? (d) async {
+                                    final overlay = Overlay.of(context)
+                                        .context
+                                        .findRenderObject() as RenderBox?;
+                                    if (overlay == null) return;
+                                    final action = await showMenu<String>(
+                                      context: context,
+                                      position: RelativeRect.fromRect(
+                                        Rect.fromLTWH(
+                                          d.globalPosition.dx,
+                                          d.globalPosition.dy,
+                                          1,
+                                          1,
+                                        ),
+                                        Offset.zero & overlay.size,
+                                      ),
+                                      items: [
+                                        const PopupMenuItem(
+                                          value: 'debug',
+                                          child: Text('调试与编辑书源'),
+                                        ),
+                                        const PopupMenuItem(
+                                          value: 'top',
+                                          child: Text('置顶书源'),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'toggle',
+                                          child: Text(src.enabled ? '停用书源' : '启用书源'),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'delete',
+                                          child: Text(
+                                            '删除书源',
+                                            style: TextStyle(color: cs.error),
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                    if (!mounted || action == null) return;
+                                    if (action == 'debug') {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => SourceDebugPage(
+                                            appState: widget.appState,
+                                            source: src,
+                                          ),
+                                        ),
+                                      );
+                                    } else if (action == 'top') {
+                                      await widget.appState.api.topBookSource(
+                                        baseUrl: widget.appState.server.baseUrl,
+                                        accessToken:
+                                            widget.appState.server.accessToken,
+                                        sourceUrl: src.url,
+                                      );
+                                      await _reload();
+                                    } else if (action == 'toggle') {
+                                      await _toggleSource(src, !src.enabled);
+                                    } else if (action == 'delete') {
+                                      await _deleteSingle(src);
+                                    }
+                                  }
+                                : null,
+                            child: Card(
+                              elevation: 0,
+                              color: cs.surfaceContainerLow,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: ListTile(
+                                leading: _multiSelect
+                                    ? Checkbox(
+                                        value: checked,
+                                        onChanged: (_) {
+                                          setState(() {
+                                            if (checked) {
+                                              _selectedUrls.remove(src.url);
+                                            } else {
+                                              _selectedUrls.add(src.url);
+                                            }
+                                          });
+                                        },
+                                      )
+                                    : Switch(
+                                        value: src.enabled,
+                                        onChanged: (val) =>
+                                            _toggleSource(src, val),
+                                      ),
+                                title: Text(
+                                  src.name.isEmpty ? src.url : src.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  [
+                                    if (src.group.isNotEmpty) src.group,
+                                    src.url,
+                                  ].join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                                trailing: _multiSelect
+                                    ? null
+                                    : Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(
+                                            tooltip: '调试书源',
+                                            icon: const Icon(
+                                              Icons.bug_report_outlined,
+                                              size: 20,
+                                            ),
+                                            onPressed: () {
+                                              Navigator.of(context).push(
+                                                MaterialPageRoute(
+                                                  builder: (_) =>
+                                                      SourceDebugPage(
+                                                    appState: widget.appState,
+                                                    source: src,
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                          PopupMenuButton<String>(
+                                            onSelected: (action) async {
+                                              if (action == 'debug') {
+                                                Navigator.of(context).push(
+                                                  MaterialPageRoute(
+                                                    builder: (_) =>
+                                                        SourceDebugPage(
+                                                      appState: widget.appState,
+                                                      source: src,
+                                                    ),
+                                                  ),
+                                                );
+                                              } else if (action == 'top') {
+                                                await widget.appState.api
+                                                    .topBookSource(
+                                                  baseUrl: widget
+                                                      .appState.server.baseUrl,
+                                                  accessToken: widget.appState
+                                                      .server.accessToken,
+                                                  sourceUrl: src.url,
+                                                );
+                                                await _reload();
+                                              } else if (action == 'delete') {
+                                                await _deleteSingle(src);
+                                              }
+                                            },
+                                            itemBuilder: (_) => const [
+                                              PopupMenuItem(
+                                                value: 'debug',
+                                                child: Text('调试与编辑 JSON'),
+                                              ),
+                                              PopupMenuItem(
+                                                value: 'top',
+                                                child: Text('置顶书源'),
+                                              ),
+                                              PopupMenuItem(
+                                                value: 'delete',
+                                                child: Text('删除书源'),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                onTap: _multiSelect
+                                    ? () {
                                         setState(() {
                                           if (checked) {
                                             _selectedUrls.remove(src.url);
@@ -545,73 +729,18 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
                                             _selectedUrls.add(src.url);
                                           }
                                         });
+                                      }
+                                    : () {
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => SourceDebugPage(
+                                              appState: widget.appState,
+                                              source: src,
+                                            ),
+                                          ),
+                                        );
                                       },
-                                    )
-                                  : Switch(
-                                      value: src.enabled,
-                                      onChanged: (val) =>
-                                          _toggleSource(src, val),
-                                    ),
-                              title: Text(
-                                src.name.isEmpty ? src.url : src.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
                               ),
-                              subtitle: Text(
-                                [
-                                  if (src.group.isNotEmpty) src.group,
-                                  src.url,
-                                ].join(' · '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ),
-                              trailing: _multiSelect
-                                  ? null
-                                  : PopupMenuButton<String>(
-                                      onSelected: (action) async {
-                                        if (action == 'top') {
-                                          await widget.appState.api
-                                              .topBookSource(
-                                            baseUrl:
-                                                widget.appState.server.baseUrl,
-                                            accessToken: widget
-                                                .appState.server.accessToken,
-                                            sourceUrl: src.url,
-                                          );
-                                          await _reload();
-                                        } else if (action == 'delete') {
-                                          await _deleteSingle(src);
-                                        }
-                                      },
-                                      itemBuilder: (_) => const [
-                                        PopupMenuItem(
-                                          value: 'top',
-                                          child: Text('置顶书源'),
-                                        ),
-                                        PopupMenuItem(
-                                          value: 'delete',
-                                          child: Text('删除书源'),
-                                        ),
-                                      ],
-                                    ),
-                              onTap: _multiSelect
-                                  ? () {
-                                      setState(() {
-                                        if (checked) {
-                                          _selectedUrls.remove(src.url);
-                                        } else {
-                                          _selectedUrls.add(src.url);
-                                        }
-                                      });
-                                    }
-                                  : null,
                             ),
                           );
                         },

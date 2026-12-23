@@ -8,9 +8,22 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../services/win_window_service.dart';
 import '../state/app_state.dart';
+import '../widgets/reader_image_block.dart';
+
+class _ContentSegment {
+  final String text;
+  final String? imageSrc;
+
+  const _ContentSegment.text(this.text) : imageSrc = null;
+  const _ContentSegment.image(this.imageSrc) : text = '';
+
+  bool get isImage => imageSrc != null && imageSrc!.isNotEmpty;
+}
 
 class _PageBlock {
   final String text;
+  final String? imageUrl;
+  final double imageHeight;
   final bool isTitle;
   final double indentWidth;
   final double bottomSpacing;
@@ -19,12 +32,16 @@ class _PageBlock {
 
   const _PageBlock({
     required this.text,
+    this.imageUrl,
+    this.imageHeight = 0.0,
     this.isTitle = false,
     this.indentWidth = 0.0,
     this.bottomSpacing = 0.0,
     this.charStart = 0,
     this.charEnd = 0,
   });
+
+  bool get isImage => imageUrl != null && imageUrl!.isNotEmpty;
 }
 
 class _ReaderPageEntry {
@@ -116,6 +133,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
   bool _hasActiveSelection = false;
   String _selectedText = '';
   DateTime _lastSelectionClearTime = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastImageTapTime = DateTime.fromMillisecondsSinceEpoch(0);
 
   // Raw pointer tracking so single-tap 9-zone works reliably alongside SelectionArea
   int? _activePointerId;
@@ -672,14 +690,71 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     }
   }
 
+  static final RegExp _imgTagRegex = RegExp(
+    r'''<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["'][^>]*>''',
+    caseSensitive: false,
+  );
+
+  List<_ContentSegment> _parseContentSegments(String raw) {
+    final segments = <_ContentSegment>[];
+    final lines = raw.replaceAll('\r\n', '\n').split('\n');
+    for (final rawLine in lines) {
+      final matches = _imgTagRegex.allMatches(rawLine).toList();
+      if (matches.isEmpty) {
+        final cleaned =
+            rawLine.replaceAll(RegExp(r'^[\s\u3000]+|[\s\u3000]+$'), '');
+        if (cleaned.isNotEmpty) {
+          segments.add(_ContentSegment.text(cleaned));
+        }
+        continue;
+      }
+      var cursor = 0;
+      for (final m in matches) {
+        final before = rawLine
+            .substring(cursor, m.start)
+            .replaceAll(RegExp(r'^[\s\u3000]+|[\s\u3000]+$'), '');
+        if (before.isNotEmpty) {
+          segments.add(_ContentSegment.text(before));
+        }
+        final src = (m.group(1) ?? '').trim();
+        if (src.isNotEmpty) {
+          segments.add(_ContentSegment.image(src));
+        }
+        cursor = m.end;
+      }
+      final tail = rawLine
+          .substring(cursor)
+          .replaceAll(RegExp(r'^[\s\u3000]+|[\s\u3000]+$'), '');
+      if (tail.isNotEmpty) {
+        segments.add(_ContentSegment.text(tail));
+      }
+    }
+    if (segments.isEmpty) {
+      segments.add(const _ContentSegment.text('（本章内容为空）'));
+    }
+    return segments;
+  }
+
+  bool _isMangaChapter(List<_ContentSegment> segments) {
+    if (_book.type == 2) return true;
+    var imgCount = 0;
+    var textChars = 0;
+    for (final s in segments) {
+      if (s.isImage) {
+        imgCount++;
+      } else {
+        textChars += s.text.length;
+      }
+    }
+    return imgCount >= 3 && textChars < 100;
+  }
+
   List<String> _extractParagraphs(String raw) {
-    final list = raw
-        .replaceAll('\r\n', '\n')
-        .split('\n')
-        .map((e) => e.replaceAll(RegExp(r'^[\s\u3000]+|[\s\u3000]+$'), ''))
-        .where((e) => e.isNotEmpty)
-        .toList();
-    if (list.isEmpty) return ['（本章内容为空）'];
+    final segs = _parseContentSegments(raw);
+    final list = segs.where((s) => !s.isImage).map((s) => s.text).toList();
+    if (list.isEmpty) {
+      return segs.any((s) => s.isImage) ? const <String>[] : ['（本章内容为空）'];
+    }
     return list;
   }
 
@@ -1079,9 +1154,41 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
       }
 
       layoutParagraph(chapterTitle, isTitle: true, baseCharOffset: 0);
-      for (final para in _extractParagraphs(rawText)) {
-        layoutParagraph(para, isTitle: false, baseCharOffset: bodyCharCursor);
-        bodyCharCursor += para.length;
+      final segments = _parseContentSegments(rawText);
+      final hasOnlyImages = segments.every((s) => s.isImage);
+      for (final seg in segments) {
+        if (seg.isImage) {
+          final paraSpacing = settings.paragraphSpacing;
+          if (currentPage.isNotEmpty && remainingHeight < maxHeight * 0.42) {
+            flushPage();
+          }
+          final maxImgH = (currentPage.isEmpty || hasOnlyImages)
+              ? (maxHeight - 8.0)
+              : (maxHeight * 0.62);
+          final allocH = (remainingHeight - paraSpacing)
+              .clamp(140.0, maxImgH.clamp(140.0, 2600.0));
+          currentPage.add(
+            _PageBlock(
+              text: '',
+              imageUrl: seg.imageSrc,
+              imageHeight: allocH,
+              bottomSpacing: paraSpacing,
+              charStart: bodyCharCursor,
+              charEnd: bodyCharCursor,
+            ),
+          );
+          remainingHeight -= (allocH + paraSpacing);
+          if (remainingHeight < singleLineHeight) {
+            flushPage();
+          }
+        } else {
+          layoutParagraph(
+            seg.text,
+            isTitle: false,
+            baseCharOffset: bodyCharCursor,
+          );
+          bodyCharCursor += seg.text.length;
+        }
       }
 
       if (currentPage.isNotEmpty) {
@@ -3119,6 +3226,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
               ? await widget.appState.exporter.exportEpub(
                   book: _book,
                   resolvedCoverUrl: widget.appState.resolveCover(_book.coverUrl),
+                  baseUrl: widget.appState.server.baseUrl,
                   fallbackChapters: _chapters,
                 )
               : await widget.appState.exporter.exportTxt(
@@ -3275,8 +3383,25 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
   Widget _buildPageBlockWidget(
     _PageBlock block,
     ReaderSettings settings,
-    ReaderThemePreset preset,
-  ) {
+    ReaderThemePreset preset, {
+    bool isScrollMode = false,
+    bool edgeToEdge = false,
+  }) {
+    if (block.isImage) {
+      return Padding(
+        padding: EdgeInsets.only(bottom: edgeToEdge ? 0 : block.bottomSpacing),
+        child: ReaderImageBlock(
+          appState: widget.appState,
+          bookUrl: _book.bookUrl,
+          rawSrc: block.imageUrl!,
+          maxHeight: isScrollMode ? null : block.imageHeight,
+          isDarkTheme: preset.isDark,
+          edgeToEdge: edgeToEdge,
+          onTapFallback: _toggleMenu,
+          onImageTapped: () => _lastImageTapTime = DateTime.now(),
+        ),
+      );
+    }
     final style = block.isTitle
         ? _titleTextStyle(settings, preset.text)
         : _bodyTextStyle(settings, preset.text);
@@ -3337,7 +3462,8 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     if (_hadSelectionOnDown ||
         _hasActiveSelection ||
         DateTime.now().difference(_lastSelectionClearTime).inMilliseconds <
-            260) {
+            260 ||
+        DateTime.now().difference(_lastImageTapTime).inMilliseconds < 350) {
       return;
     }
     if (isScrollMode) {
@@ -3483,8 +3609,10 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
       );
     }
 
-    if (settings.isScrollMode) {
-      final paragraphs = _extractParagraphs(_rawText);
+    final segments = _parseContentSegments(_rawText);
+    final mangaMode = _isMangaChapter(segments);
+
+    if (settings.isScrollMode || mangaMode) {
       final indentWidth = settings.paragraphIndent > 0
           ? (settings.fontSize + settings.letterSpacing) *
               settings.paragraphIndent
@@ -3496,12 +3624,14 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
           preset: preset,
           child: SingleChildScrollView(
             controller: _scrollController,
-            padding: EdgeInsets.fromLTRB(
-              settings.paddingLeft,
-              settings.paddingTop + 8,
-              settings.paddingRight,
-              settings.paddingBottom + 28,
-            ),
+            padding: mangaMode
+                ? const EdgeInsets.only(top: 6, bottom: 28)
+                : EdgeInsets.fromLTRB(
+                    settings.paddingLeft,
+                    settings.paddingTop + 8,
+                    settings.paddingRight,
+                    settings.paddingBottom + 28,
+                  ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -3518,50 +3648,83 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _buildPageBlockWidget(
-                        _PageBlock(
-                          text: _currentChapterTitle,
-                          isTitle: true,
-                          bottomSpacing: settings.paragraphSpacing + 8,
-                        ),
-                        settings,
-                        preset,
-                      ),
-                      ...paragraphs.map(
-                        (p) => _buildPageBlockWidget(
+                      Padding(
+                        padding: mangaMode
+                            ? const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 8,
+                              )
+                            : EdgeInsets.zero,
+                        child: _buildPageBlockWidget(
                           _PageBlock(
-                            text: p,
-                            indentWidth: indentWidth,
-                            bottomSpacing: settings.paragraphSpacing,
+                            text: _currentChapterTitle,
+                            isTitle: true,
+                            bottomSpacing:
+                                mangaMode ? 6 : settings.paragraphSpacing + 8,
                           ),
                           settings,
                           preset,
+                          isScrollMode: true,
                         ),
+                      ),
+                      ...segments.map(
+                        (seg) => seg.isImage
+                            ? _buildPageBlockWidget(
+                                _PageBlock(
+                                  text: '',
+                                  imageUrl: seg.imageSrc,
+                                  bottomSpacing: settings.paragraphSpacing,
+                                ),
+                                settings,
+                                preset,
+                                isScrollMode: true,
+                                edgeToEdge: mangaMode,
+                              )
+                            : Padding(
+                                padding: mangaMode
+                                    ? const EdgeInsets.symmetric(horizontal: 16)
+                                    : EdgeInsets.zero,
+                                child: _buildPageBlockWidget(
+                                  _PageBlock(
+                                    text: seg.text,
+                                    indentWidth: indentWidth,
+                                    bottomSpacing: settings.paragraphSpacing,
+                                  ),
+                                  settings,
+                                  preset,
+                                  isScrollMode: true,
+                                ),
+                              ),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 24),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _chapterIndex > 0
-                            ? () => _loadChapter(_chapterIndex - 1)
-                            : null,
-                        child: const Text('上一章'),
+                Padding(
+                  padding: mangaMode
+                      ? const EdgeInsets.symmetric(horizontal: 16)
+                      : EdgeInsets.zero,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: _chapterIndex > 0
+                              ? () => _loadChapter(_chapterIndex - 1)
+                              : null,
+                          child: const Text('上一章'),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FilledButton.tonal(
-                        onPressed: _chapterIndex + 1 < _chapters.length
-                            ? () => _loadChapter(_chapterIndex + 1)
-                            : null,
-                        child: const Text('下一章'),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton.tonal(
+                          onPressed: _chapterIndex + 1 < _chapters.length
+                              ? () => _loadChapter(_chapterIndex + 1)
+                              : null,
+                          child: const Text('下一章'),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -3907,10 +4070,12 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
                           ? Icons.auto_fix_high_rounded
                           : Icons.auto_fix_off_rounded,
                     ),
-                    onPressed: () {
+                    onPressed: () async {
                       setState(() => _useReplaceRule = !_useReplaceRule);
                       _contentCache.remove(_chapterIndex);
-                      _loadChapter(_chapterIndex);
+                      await widget.appState.offlineCache
+                          .deleteChapterContent(_book.bookUrl, _chapterIndex);
+                      await _loadChapter(_chapterIndex, forceRefresh: false);
                     },
                   ),
                   IconButton(

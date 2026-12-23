@@ -102,6 +102,19 @@ class CoverCacheService {
     }
   }
 
+  Future<void> removeCachedUrl(String url) async {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty || _cacheDir == null) return;
+    final key = _urlKey(trimmed);
+    _existingFiles.remove(key);
+    try {
+      final file = File('${_cacheDir!.path}/$key');
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
+  }
+
   Future<void> clearAll() async {
     _existingFiles.clear();
     if (_cacheDir != null && await _cacheDir!.exists()) {
