@@ -1,7 +1,7 @@
 name: qingread
-description: "轻阅读 - Material Design 3 风格 NAS 轻阅读 (3.4.1) 双端客户端"
+description: "轻阅读 · 温润纸感私人 NAS 电子书与漫画书房"
 publish_to: "none"
-version: 2.0.0+3
+version: 3.0.0+4
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -25,7 +25,7 @@ flutter_launcher_icons:
   android: true
   ios: true
   image_path: "assets/icon/app_icon.png"
-  adaptive_icon_background: "#DCE4FF"
+  adaptive_icon_background: "#FAF7F0"
   adaptive_icon_foreground: "assets/icon/app_icon.png"
   remove_alpha_ios: true
 

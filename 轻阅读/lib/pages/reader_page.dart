@@ -6,8 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import '../models/models.dart';
+import '../services/display_rate_service.dart';
 import '../services/win_window_service.dart';
 import '../state/app_state.dart';
+import '../widgets/archive_to_nas_sheet.dart';
+import '../widgets/pro_manga_reader.dart';
 import '../widgets/reader_image_block.dart';
 
 class _ContentSegment {
@@ -181,6 +184,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     _sessionStart = DateTime.now();
     _setImmersive(true);
     WinWindowService.setTitleBarHidden(true);
+    DisplayRateService.instance.setReadingScene(true);
     _initReader();
     _loadBookmarks();
   }
@@ -205,6 +209,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     _syncProgressToNas(notifyBookshelf: true);
     _setImmersive(false);
     WinWindowService.setTitleBarHidden(false);
+    DisplayRateService.instance.setReadingScene(false);
     _pageController?.dispose();
     _scrollController.dispose();
     _keyboardFocusNode.dispose();
@@ -734,7 +739,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
   }
 
   bool _isMangaChapter(List<_ContentSegment> segments) {
-    if (_book.type == 2) return true;
+    if (_book.isManga) return true;
     var imgCount = 0;
     var textChars = 0;
     for (final s in segments) {
@@ -3611,7 +3616,33 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     final segments = _parseContentSegments(_rawText);
     final mangaMode = _isMangaChapter(segments);
 
-    if (settings.isScrollMode || mangaMode) {
+    if (mangaMode) {
+      final mangaUrls = segments
+          .where((s) => s.isImage)
+          .map((s) => widget.appState.api.resolveProxiedImageUrl(
+                baseUrl: widget.appState.server.baseUrl,
+                accessToken: widget.appState.server.accessToken,
+                rawSrc: s.imageSrc ?? '',
+                bookSourceUrl: _book.origin,
+              ))
+          .where((u) => u.isNotEmpty)
+          .toList();
+      return ProMangaReader(
+        imageUrls: mangaUrls,
+        chapterTitle: _currentChapterTitle,
+        chapterIndex: _chapterIndex,
+        totalChapters: _chapters.length,
+        showHud: _showMenu,
+        onToggleHud: () => setState(() => _showMenu = !_showMenu),
+        onPrevChapter:
+            _chapterIndex > 0 ? () => _loadChapter(_chapterIndex - 1) : null,
+        onNextChapter: _chapterIndex + 1 < _chapters.length
+            ? () => _loadChapter(_chapterIndex + 1)
+            : null,
+      );
+    }
+
+    if (settings.isScrollMode) {
       final indentWidth = settings.paragraphIndent > 0
           ? (settings.fontSize + settings.letterSpacing) *
               settings.paragraphIndent
@@ -3623,14 +3654,12 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
           preset: preset,
           child: SingleChildScrollView(
             controller: _scrollController,
-            padding: mangaMode
-                ? const EdgeInsets.only(top: 6, bottom: 28)
-                : EdgeInsets.fromLTRB(
-                    settings.paddingLeft,
-                    settings.paddingTop + 8,
-                    settings.paddingRight,
-                    settings.paddingBottom + 28,
-                  ),
+            padding: EdgeInsets.fromLTRB(
+              settings.paddingLeft,
+              settings.paddingTop + 8,
+              settings.paddingRight,
+              settings.paddingBottom + 28,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -3647,24 +3676,15 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Padding(
-                        padding: mangaMode
-                            ? const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 8,
-                              )
-                            : EdgeInsets.zero,
-                        child: _buildPageBlockWidget(
-                          _PageBlock(
-                            text: _currentChapterTitle,
-                            isTitle: true,
-                            bottomSpacing:
-                                mangaMode ? 6 : settings.paragraphSpacing + 8,
-                          ),
-                          settings,
-                          preset,
-                          isScrollMode: true,
+                      _buildPageBlockWidget(
+                        _PageBlock(
+                          text: _currentChapterTitle,
+                          isTitle: true,
+                          bottomSpacing: settings.paragraphSpacing + 8,
                         ),
+                        settings,
+                        preset,
+                        isScrollMode: true,
                       ),
                       ...segments.map(
                         (seg) => seg.isImage
@@ -3677,33 +3697,24 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
                                 settings,
                                 preset,
                                 isScrollMode: true,
-                                edgeToEdge: mangaMode,
+                                edgeToEdge: false,
                               )
-                            : Padding(
-                                padding: mangaMode
-                                    ? const EdgeInsets.symmetric(horizontal: 16)
-                                    : EdgeInsets.zero,
-                                child: _buildPageBlockWidget(
-                                  _PageBlock(
-                                    text: seg.text,
-                                    indentWidth: indentWidth,
-                                    bottomSpacing: settings.paragraphSpacing,
-                                  ),
-                                  settings,
-                                  preset,
-                                  isScrollMode: true,
+                            : _buildPageBlockWidget(
+                                _PageBlock(
+                                  text: seg.text,
+                                  indentWidth: indentWidth,
+                                  bottomSpacing: settings.paragraphSpacing,
                                 ),
+                                settings,
+                                preset,
+                                isScrollMode: true,
                               ),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 24),
-                Padding(
-                  padding: mangaMode
-                      ? const EdgeInsets.symmetric(horizontal: 16)
-                      : EdgeInsets.zero,
-                  child: Row(
+                Row(
                     children: [
                       Expanded(
                         child: OutlinedButton(
@@ -3724,7 +3735,6 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
                       ),
                     ],
                   ),
-                ),
               ],
             ),
           ),
@@ -4077,6 +4087,22 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
                       await _loadChapter(_chapterIndex, forceRefresh: false);
                     },
                   ),
+                  if (!_book.isLocal)
+                    IconButton(
+                      tooltip: '归档为本地书存 NAS',
+                      icon: const Icon(Icons.inventory_2_outlined),
+                      onPressed: () async {
+                        final archived = await showArchiveToNasSheet(
+                          context: context,
+                          appState: widget.appState,
+                          book: _book,
+                        );
+                        if (archived != null && mounted) {
+                          setState(() => _book = archived);
+                          await _loadChapter(_chapterIndex, forceRefresh: false);
+                        }
+                      },
+                    ),
                   IconButton(
                     tooltip: '换源',
                     icon: const Icon(Icons.swap_horiz_rounded),

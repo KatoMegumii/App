@@ -98,6 +98,7 @@ jobs:
                   orig = orig + '\n' + patch
               kts.write_text(orig, encoding="utf-8")
           PY
+          python3 "$GITHUB_WORKSPACE/.github/scripts/patch_mobile_display_rate.py" android /tmp/qingread_build
 
       - name: Analyze & Build Android APK
         working-directory: /tmp/qingread_build
@@ -162,6 +163,7 @@ jobs:
           with p.open("wb") as f:
               plistlib.dump(data, f)
           PY
+          python3 "$GITHUB_WORKSPACE/.github/scripts/patch_mobile_display_rate.py" ios /tmp/qingread_build
 
       - name: Build iOS Unsigned IPA
         working-directory: /tmp/qingread_build

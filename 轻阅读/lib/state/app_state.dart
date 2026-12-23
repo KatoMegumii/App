@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 import '../services/book_export_service.dart';
 import '../services/cover_cache_service.dart';
+import '../services/display_rate_service.dart';
 import '../services/font_manager.dart';
 import '../services/offline_cache_service.dart';
 import '../services/read_api_service.dart';
@@ -19,9 +20,9 @@ class SeedColorOption {
 }
 
 const List<SeedColorOption> kSeedColors = [
+  SeedColorOption('温润暖陶 (书房默认)', Color(0xFF9E5436)),
+  SeedColorOption('莫兰迪绿', Color(0xFF3B6B58)),
   SeedColorOption('靛海蓝', Color(0xFF3F51B5)),
-  SeedColorOption('莫兰迪绿', Color(0xFF4A7C59)),
-  SeedColorOption('暖陶红', Color(0xFFB5533C)),
   SeedColorOption('雾霭紫', Color(0xFF6B5B95)),
   SeedColorOption('琥珀金', Color(0xFFAF7A1B)),
   SeedColorOption('深青色', Color(0xFF006A6A)),
@@ -97,6 +98,8 @@ class AppState extends ChangeNotifier {
   List<BookItem> bookshelf = [];
   List<BookGroupItem> groups = [];
   List<BookSourceItem> sources = [];
+  List<NasLibraryItem> nasAllItems = [];
+  Map<String, dynamic> nasStatus = const {'ok': false};
   bool loadingBookshelf = false;
   String? bookshelfError;
 
@@ -223,8 +226,9 @@ class AppState extends ChangeNotifier {
       } catch (_) {}
     }
 
-    // Pre-warm local cover file index so cached covers render on the very first frame.
+    // Pre-warm local cover file index & adaptive display refresh rate service.
     await CoverCacheService.instance.init();
+    await DisplayRateService.instance.init();
 
     // Load cached bookshelf, groups & sources from local disk for instant cold start.
     if (isLoggedIn) {
@@ -385,6 +389,45 @@ class AppState extends ChangeNotifier {
     );
     _scheduleSaveLibrarySnapshot();
     notifyListeners();
+  }
+
+  Future<void> refreshNasWarehouseRecursive() async {
+    if (!server.isValid) return;
+    try {
+      final results = await Future.wait<dynamic>([
+        api
+            .getLibraryStatus(
+              baseUrl: server.baseUrl,
+              accessToken: server.accessToken,
+            )
+            .catchError((_) => <String, dynamic>{'ok': false}),
+        api.listNasLibrary(
+          baseUrl: server.baseUrl,
+          accessToken: server.accessToken,
+          path: '',
+          recursive: true,
+        ),
+      ]);
+      nasStatus = results[0] as Map<String, dynamic>;
+      nasAllItems = (results[1] as NasLibraryListing).items;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<BookItem> openNasWarehouseItem(
+    String relPath, {
+    bool addToShelf = true,
+  }) async {
+    final opened = await api.openNasLibraryItem(
+      baseUrl: server.baseUrl,
+      accessToken: server.accessToken,
+      path: relPath,
+      addToShelf: addToShelf,
+    );
+    if (addToShelf) {
+      unawaited(refreshAll());
+    }
+    return opened.book;
   }
 
   Future<void> addBookToShelf(BookItem book) async {

@@ -88,6 +88,32 @@ class ReadApiService {
     return (url: resolved, headers: headers);
   }
 
+  /// 通过 NAS 后端 /proxyImage 代理在线漫画或防盗链图片（自动附带书源 Referer/Cookie）
+  String resolveProxiedImageUrl({
+    required String baseUrl,
+    required String accessToken,
+    required String rawSrc,
+    String bookSourceUrl = '',
+  }) {
+    final s = rawSrc.trim();
+    if (s.isEmpty) return '';
+    if (s.startsWith('/') || s.startsWith('http//') || s.startsWith('baseurl/')) {
+      return resolveCoverUrl(baseUrl, s);
+    }
+    final normalizedBase = normalizeBaseUrl(baseUrl);
+    if (s.startsWith(normalizedBase)) return s;
+    if (s.startsWith('http://') || s.startsWith('https://')) {
+      final q = <String, String>{
+        'url': s,
+        if (bookSourceUrl.isNotEmpty && bookSourceUrl != 'loc_book')
+          'bookSourceUrl': bookSourceUrl,
+        if (accessToken.isNotEmpty) 'accessToken': accessToken,
+      };
+      return _buildUri(baseUrl, '/proxyImage', q).toString();
+    }
+    return resolveCoverUrl(baseUrl, s);
+  }
+
   String _wsBaseUrl(String baseUrl) {
     var url = normalizeBaseUrl(baseUrl);
     if (url.startsWith('https://')) {
@@ -159,6 +185,17 @@ class ReadApiService {
   }) async {
     final uri = _buildUri(baseUrl, path, query);
     final response = await _client.get(uri).timeout(timeout);
+    return _parseJsonResponse(response);
+  }
+
+  Future<dynamic> _postForm(
+    String baseUrl,
+    String path,
+    Map<String, String> params, {
+    Duration timeout = _defaultTimeout,
+  }) async {
+    final uri = _buildUri(baseUrl, path, params);
+    final response = await _client.post(uri).timeout(timeout);
     return _parseJsonResponse(response);
   }
 
@@ -1131,5 +1168,181 @@ class ReadApiService {
       trimmed,
     );
     return (env['errorMsg'] ?? '导入成功').toString();
+  }
+
+  // ===== NAS 本地仓库 (/vol4/1000/阅读) =====
+
+  Future<Map<String, dynamic>> getLibraryStatus({
+    required String baseUrl,
+    required String accessToken,
+  }) async {
+    final data = await _get(baseUrl, '/library/status', {
+      'accessToken': accessToken,
+    });
+    if (data is Map) return Map<String, dynamic>.from(data);
+    return {'ok': false};
+  }
+
+  Future<NasLibraryListing> listNasLibrary({
+    required String baseUrl,
+    required String accessToken,
+    String path = '',
+    String query = '',
+    bool recursive = false,
+  }) async {
+    final data = await _get(
+      baseUrl,
+      '/library/list',
+      {
+        'accessToken': accessToken,
+        'path': path,
+        if (query.isNotEmpty) 'q': query,
+        'recursive': recursive ? '1' : '0',
+      },
+      timeout: const Duration(seconds: 40),
+    );
+    if (data is Map) {
+      return NasLibraryListing.fromJson(Map<String, dynamic>.from(data));
+    }
+    return const NasLibraryListing();
+  }
+
+  Future<({BookItem book, List<ChapterItem> chapters})> openNasLibraryItem({
+    required String baseUrl,
+    required String accessToken,
+    required String path,
+    bool addToShelf = true,
+  }) async {
+    final data = await _postForm(
+      baseUrl,
+      '/library/open',
+      {
+        'accessToken': accessToken,
+        'path': path,
+        'addToShelf': addToShelf ? '1' : '0',
+      },
+      timeout: const Duration(seconds: 45),
+    );
+    if (data is Map) {
+      final bookMap = data['book'];
+      final chList = data['chapters'];
+      final book = bookMap is Map
+          ? BookItem.fromJson(Map<String, dynamic>.from(bookMap))
+          : BookItem(bookUrl: 'nas://$path', name: path.split('/').last, origin: 'loc_book');
+      final chapters = chList is List
+          ? chList
+              .whereType<Map>()
+              .map((e) => ChapterItem.fromJson(Map<String, dynamic>.from(e)))
+              .toList()
+          : <ChapterItem>[];
+      return (book: book, chapters: chapters);
+    }
+    throw ApiException('无法打开 NAS 仓库书籍');
+  }
+
+  Future<Map<String, dynamic>> uploadToNasLibrary({
+    required String baseUrl,
+    required String accessToken,
+    required String targetDir,
+    required String filePath,
+    required String fileName,
+    bool addToShelf = true,
+  }) async {
+    final uri = _buildUri(baseUrl, '/library/upload', {
+      'accessToken': accessToken,
+      'path': targetDir,
+      'addToShelf': addToShelf ? '1' : '0',
+    });
+    final req = http.MultipartRequest('POST', uri);
+    req.files.add(await http.MultipartFile.fromPath('file', filePath, filename: fileName));
+    final streamed = await _client.send(req).timeout(const Duration(minutes: 5));
+    final res = await http.Response.fromStream(streamed);
+    final env = _parseEnvelope(res);
+    if (env['data'] is Map) {
+      return Map<String, dynamic>.from(env['data'] as Map);
+    }
+    return {};
+  }
+
+  Future<void> mkdirNasLibrary({
+    required String baseUrl,
+    required String accessToken,
+    required String path,
+  }) async {
+    await _postForm(baseUrl, '/library/mkdir', {
+      'accessToken': accessToken,
+      'path': path,
+    });
+  }
+
+  Future<void> deleteNasLibraryEntry({
+    required String baseUrl,
+    required String accessToken,
+    required String path,
+  }) async {
+    await _postForm(baseUrl, '/library/delete', {
+      'accessToken': accessToken,
+      'path': path,
+    });
+  }
+
+  // ===== 网文 / 在线漫画归档至 NAS =====
+
+  Future<ArchiveTaskItem> startArchiveToNas({
+    required String baseUrl,
+    required String accessToken,
+    required String bookUrl,
+    String format = 'auto',
+    bool useReplaceRule = true,
+    bool replaceOnShelf = true,
+    String targetDir = '归档',
+  }) async {
+    final data = await _postForm(
+      baseUrl,
+      '/archive/start',
+      {
+        'accessToken': accessToken,
+        'bookUrl': bookUrl,
+        'format': format,
+        'useReplaceRule': useReplaceRule ? '1' : '0',
+        'replaceOnShelf': replaceOnShelf ? '1' : '0',
+        'targetDir': targetDir,
+      },
+    );
+    if (data is Map) {
+      return ArchiveTaskItem.fromJson(Map<String, dynamic>.from(data));
+    }
+    throw ApiException('启动归档任务失败');
+  }
+
+  Future<ArchiveTaskItem> getArchiveStatus({
+    required String baseUrl,
+    required String accessToken,
+    required String taskId,
+  }) async {
+    final data = await _get(baseUrl, '/archive/status', {
+      'accessToken': accessToken,
+      'taskId': taskId,
+    });
+    if (data is Map) {
+      return ArchiveTaskItem.fromJson(Map<String, dynamic>.from(data));
+    }
+    throw ApiException('查询归档进度失败');
+  }
+
+  Future<List<ArchiveTaskItem>> listArchiveTasks({
+    required String baseUrl,
+    required String accessToken,
+  }) async {
+    final data = await _get(baseUrl, '/archive/list', {
+      'accessToken': accessToken,
+    });
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((e) => ArchiveTaskItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    return [];
   }
 }

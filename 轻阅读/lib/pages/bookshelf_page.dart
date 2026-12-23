@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/offline_cache_service.dart';
 import '../state/app_state.dart';
+import '../theme/studio_theme.dart';
+import '../widgets/archive_to_nas_sheet.dart';
 import '../widgets/book_cover.dart';
 import 'book_detail_page.dart';
 import 'edit_book_info_page.dart';
@@ -12,8 +14,13 @@ import 'search_page.dart';
 
 class BookshelfPage extends StatefulWidget {
   final AppState appState;
+  final VoidCallback? onOpenWarehouse;
 
-  const BookshelfPage({super.key, required this.appState});
+  const BookshelfPage({
+    super.key,
+    required this.appState,
+    this.onOpenWarehouse,
+  });
 
   @override
   State<BookshelfPage> createState() => _BookshelfPageState();
@@ -21,12 +28,33 @@ class BookshelfPage extends StatefulWidget {
 
 class _BookshelfPageState extends State<BookshelfPage> {
   String? _selectedGroup;
+  String _typeFilter = 'all'; // all | local | manga | online
   bool _uploadingBook = false;
 
   List<BookItem> _filteredBooks() {
-    final all = widget.appState.sortedBooks(widget.appState.bookshelf);
-    if (_selectedGroup == null || _selectedGroup!.isEmpty) return all;
-    return all.where((b) => b.bookgroup == _selectedGroup).toList();
+    var list = widget.appState.sortedBooks(widget.appState.bookshelf);
+    if (_typeFilter == 'local') {
+      list = list.where((b) => b.isLocal).toList();
+    } else if (_typeFilter == 'manga') {
+      list = list.where((b) => b.isManga).toList();
+    } else if (_typeFilter == 'online') {
+      list = list.where((b) => !b.isLocal).toList();
+    }
+    if (_selectedGroup != null && _selectedGroup!.isNotEmpty) {
+      list = list.where((b) => b.bookgroup == _selectedGroup).toList();
+    }
+    return list;
+  }
+
+  Future<void> _openArchiveSheet(BookItem book) async {
+    final archived = await showArchiveToNasSheet(
+      context: context,
+      appState: widget.appState,
+      book: book,
+    );
+    if (archived != null && mounted) {
+      _openReader(archived);
+    }
   }
 
   void _showBookshelfDisplaySheet() {
@@ -503,16 +531,16 @@ class _BookshelfPageState extends State<BookshelfPage> {
     if (!mounted) return;
     final sizeLabel = OfflineCacheService.formatBytes(localBytes);
     final isLocalBook = book.origin == 'loc_book';
+    final isNasBook = book.isNasWarehouse;
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('移出书架并清理空间'),
+        title: Text(isNasBook ? '移出书架' : '移出书架并清理空间'),
         content: Text(
           '确定要将《${book.name}》移出书架吗？\n\n'
           '• 客户端：同步清理本书离线缓存与插图（$sizeLabel）及本地封面\n'
-          '• NAS 端：同步清理书籍缓存、书签、提取的插图'
-          '${isLocalBook ? "及上传的原始电子书文件" : ""}',
+          '• NAS 端：${isNasBook ? "清理阅读缓存与书签（保留 /vol4/1000/阅读 中的原文件不删除）" : "同步清理书籍缓存、书签、提取的插图${isLocalBook ? "及上传的原始电子书文件" : ""}"}',
         ),
         actions: [
           TextButton(
@@ -623,6 +651,17 @@ class _BookshelfPageState extends State<BookshelfPage> {
             ],
           ),
         ),
+        if (!book.isLocal)
+          const PopupMenuItem(
+            value: 'archive',
+            child: Row(
+              children: [
+                Icon(Icons.inventory_2_outlined, size: 18),
+                SizedBox(width: 10),
+                Text('归档为本地书存 NAS'),
+              ],
+            ),
+          ),
         const PopupMenuItem(
           value: 'export',
           child: Row(
@@ -687,6 +726,8 @@ class _BookshelfPageState extends State<BookshelfPage> {
         await widget.appState.togglePinBook(book.bookUrl);
       case 'edit':
         _openEditInfo(book);
+      case 'archive':
+        await _openArchiveSheet(book);
       case 'export':
         await _showExportBookDialog(book);
       case 'detail':
@@ -781,6 +822,16 @@ class _BookshelfPageState extends State<BookshelfPage> {
                       _openEditInfo(book);
                     },
                   ),
+                  if (!book.isLocal)
+                    ListTile(
+                      leading: const Icon(Icons.inventory_2_outlined),
+                      title: const Text('归档为本地书存 NAS (EPUB / CBZ)'),
+                      subtitle: const Text('永久保存到 /vol4/1000/阅读/归档'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _openArchiveSheet(book);
+                      },
+                    ),
                   ListTile(
                     leading: const Icon(Icons.ios_share_rounded),
                     title: const Text('导出本地缓存 (MOBI / EPUB / TXT)'),
@@ -842,7 +893,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final p = StudioPalette.of(context);
     final state = widget.appState;
     final customGroups =
         state.groups.map((g) => g.name).where((n) => n != '全部' && n != '未读').toList();
@@ -850,24 +901,71 @@ class _BookshelfPageState extends State<BookshelfPage> {
       _selectedGroup = null;
     }
     final books = _filteredBooks();
+    final isWide = MediaQuery.sizeOf(context).width >= 680;
 
     return Scaffold(
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('书架', style: TextStyle(fontWeight: FontWeight.bold)),
+            const Text('我的书架', style: TextStyle(fontWeight: FontWeight.bold)),
             Text(
-              '共 ${state.bookshelf.length} 本',
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                  ),
+              '共 ${state.bookshelf.length} 本藏书',
+              style: TextStyle(fontSize: 11.5, color: p.ink3, fontWeight: FontWeight.w400),
             ),
           ],
         ),
         actions: [
+          if (isWide)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(99),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => SearchPage(appState: state),
+                    ),
+                  );
+                },
+                child: Container(
+                  width: 220,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.search_rounded, size: 17, color: p.ink3),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '搜索书架、仓库或找书…',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12.5, color: p.ink3),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else
+            IconButton(
+              tooltip: '搜索书架、NAS仓库与在线书源',
+              icon: const Icon(Icons.search_rounded),
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => SearchPage(appState: state),
+                  ),
+                );
+              },
+            ),
           IconButton(
-            tooltip: '上传本地书籍 (.txt / .epub)',
+            tooltip: '上传本地书籍 (.epub / .txt / .cbz)',
             icon: _uploadingBook
                 ? const SizedBox(
                     width: 18,
@@ -876,17 +974,6 @@ class _BookshelfPageState extends State<BookshelfPage> {
                   )
                 : const Icon(Icons.upload_file_rounded),
             onPressed: _uploadingBook ? null : _uploadLocalBook,
-          ),
-          IconButton(
-            tooltip: '搜索书籍',
-            icon: const Icon(Icons.search_rounded),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => SearchPage(appState: state),
-                ),
-              );
-            },
           ),
           IconButton(
             tooltip: '书架布局与排序',
@@ -903,33 +990,176 @@ class _BookshelfPageState extends State<BookshelfPage> {
       body: Column(
         children: [
           if (_uploadingBook) const LinearProgressIndicator(),
-          if (customGroups.isNotEmpty)
-            SizedBox(
-              height: 48,
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                scrollDirection: Axis.horizontal,
-                itemCount: customGroups.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, index) {
-                  final g = customGroups[index];
-                  final selected = _selectedGroup == g;
-                  return FilterChip(
-                    label: Text(g),
-                    selected: selected,
+          SizedBox(
+            height: 46,
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (final entry in const [
+                  ('all', '全部'),
+                  ('local', '本地藏书'),
+                  ('manga', '漫画'),
+                  ('online', '网文连载'),
+                ]) ...[
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(entry.$2),
+                    selected: _typeFilter == entry.$1 && _selectedGroup == null,
                     onSelected: (_) {
                       setState(() {
-                        _selectedGroup = selected ? null : g;
+                        _typeFilter = entry.$1;
+                        _selectedGroup = null;
                       });
                     },
-                  );
-                },
-              ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                for (final g in customGroups) ...[
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(g),
+                    selected: _selectedGroup == g,
+                    onSelected: (_) {
+                      setState(() {
+                        _selectedGroup = _selectedGroup == g ? null : g;
+                        if (_selectedGroup != null) _typeFilter = 'all';
+                      });
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ],
             ),
+          ),
           Expanded(
             child: RefreshIndicator(
               onRefresh: state.refreshAll,
               child: _buildBody(books),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeroCard(BookItem hero) {
+    final p = StudioPalette.of(context);
+    final pct = (hero.readProgressRatio * 100).round();
+    final isWide = MediaQuery.sizeOf(context).width >= 600;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+      padding: EdgeInsets.all(isWide ? 20 : 14),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [p.surface, p.surfaceSoft],
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          GestureDetector(
+            onTap: () => _openReader(hero),
+            child: BookCover(
+              imageUrl: widget.appState.resolveCover(hero.coverUrl),
+              title: hero.name,
+              author: hero.author,
+              width: isWide ? 86 : 68,
+              height: isWide ? 124 : 98,
+              badgeText: hero.formatBadge,
+              badgeColor: hero.isManga ? p.accent : p.sage,
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '继续阅读 · 最近翻阅',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: p.accent,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  hero.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: isWide ? 19 : 16,
+                    fontWeight: FontWeight.w700,
+                    color: p.ink,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${hero.author.isEmpty ? "未知作者" : hero.author} · ${hero.durChapterTitle.isEmpty ? "准备开始阅读" : hero.durChapterTitle}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12.5, color: p.ink2),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(99),
+                        child: LinearProgressIndicator(
+                          minHeight: 4.5,
+                          value: hero.readProgressRatio,
+                          backgroundColor: p.border,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      '已读 $pct%',
+                      style: TextStyle(fontSize: 11.5, color: p.ink3),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      ),
+                      onPressed: () => _openReader(hero),
+                      child: const Text('继续阅读'),
+                    ),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      ),
+                      onPressed: () => _openDetail(hero),
+                      child: const Text('详情'),
+                    ),
+                    if (!hero.isLocal)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
+                        onPressed: () => _openArchiveSheet(hero),
+                        icon: const Icon(Icons.inventory_2_outlined, size: 15),
+                        label: const Text('归档存NAS'),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
         ],
@@ -1001,6 +1231,12 @@ class _BookshelfPageState extends State<BookshelfPage> {
       );
     }
 
+    final recentSorted = state.bookshelf.toList()
+      ..sort((a, b) => b.durChapterTime.compareTo(a.durChapterTime));
+    final hero = (_typeFilter == 'all' && _selectedGroup == null && recentSorted.isNotEmpty)
+        ? recentSorted.first
+        : null;
+
     if (state.isGridView) {
       return LayoutBuilder(
         builder: (context, constraints) {
@@ -1008,61 +1244,78 @@ class _BookshelfPageState extends State<BookshelfPage> {
           final int effectiveCols;
           if (width >= 600) {
             final targetCardWidth = state.gridColumns == 2
-                ? 165.0
-                : (state.gridColumns == 4 ? 120.0 : 140.0);
+                ? 172.0
+                : (state.gridColumns == 4 ? 132.0 : 152.0);
             effectiveCols = ((width - 32) / targetCardWidth)
                 .floor()
-                .clamp(state.gridColumns, 10);
+                .clamp(state.gridColumns, 8);
           } else {
             effectiveCols = state.gridColumns;
           }
-          return GridView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: effectiveCols,
-              mainAxisSpacing: 14,
-              crossAxisSpacing: 14,
-              childAspectRatio: effectiveCols >= 4 ? 0.56 : 0.58,
-            ),
-            itemCount: books.length,
-            itemBuilder: (_, index) {
-              final book = books[index];
-              return _GridBookCard(
-                book: book,
-                isPinned: state.isPinned(book.bookUrl),
-                coverUrl: state.resolveCover(book.coverUrl),
-                onTap: () => _openReader(book),
-                onLongPress: Platform.isWindows
-                    ? null
-                    : () => _showBookActions(book),
-                onSecondaryTapDown: Platform.isWindows
-                    ? (d) => _showDesktopBookContextMenu(book, d.globalPosition)
-                    : null,
-              );
-            },
+          return CustomScrollView(
+            slivers: [
+              if (hero != null) SliverToBoxAdapter(child: _buildHeroCard(hero)),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: effectiveCols,
+                    mainAxisSpacing: 18,
+                    crossAxisSpacing: 16,
+                    childAspectRatio: effectiveCols >= 4 ? 0.55 : 0.57,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (_, index) {
+                      final book = books[index];
+                      return _GridBookCard(
+                        book: book,
+                        isPinned: state.isPinned(book.bookUrl),
+                        coverUrl: state.resolveCover(book.coverUrl),
+                        onTap: () => _openReader(book),
+                        onLongPress: Platform.isWindows
+                            ? null
+                            : () => _showBookActions(book),
+                        onSecondaryTapDown: Platform.isWindows
+                            ? (d) =>
+                                _showDesktopBookContextMenu(book, d.globalPosition)
+                            : null,
+                      );
+                    },
+                    childCount: books.length,
+                  ),
+                ),
+              ),
+            ],
           );
         },
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      itemCount: books.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 10),
-      itemBuilder: (_, index) {
-        final book = books[index];
-        return _ListBookCard(
-          book: book,
-          isPinned: state.isPinned(book.bookUrl),
-          coverUrl: state.resolveCover(book.coverUrl),
-          onTap: () => _openReader(book),
-          onLongPress:
-              Platform.isWindows ? null : () => _showBookActions(book),
-          onSecondaryTapDown: Platform.isWindows
-              ? (d) => _showDesktopBookContextMenu(book, d.globalPosition)
-              : null,
-        );
-      },
+    return CustomScrollView(
+      slivers: [
+        if (hero != null) SliverToBoxAdapter(child: _buildHeroCard(hero)),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
+          sliver: SliverList.separated(
+            itemCount: books.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 10),
+            itemBuilder: (_, index) {
+              final book = books[index];
+              return _ListBookCard(
+                book: book,
+                isPinned: state.isPinned(book.bookUrl),
+                coverUrl: state.resolveCover(book.coverUrl),
+                onTap: () => _openReader(book),
+                onLongPress:
+                    Platform.isWindows ? null : () => _showBookActions(book),
+                onSecondaryTapDown: Platform.isWindows
+                    ? (d) => _showDesktopBookContextMenu(book, d.globalPosition)
+                    : null,
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1104,13 +1357,19 @@ class _GridBookCard extends StatelessWidget {
                 children: [
                   LayoutBuilder(
                     builder: (_, constraints) {
+                      final p = StudioPalette.of(context);
                       return BookCover(
                         imageUrl: coverUrl,
                         title: book.name,
                         author: book.author,
                         width: constraints.maxWidth,
                         height: constraints.maxHeight,
-                        borderRadius: 14,
+                        borderRadius: 10,
+                        badgeText: book.formatBadge,
+                        badgeColor: book.isManga
+                            ? p.accent
+                            : (book.isLocal ? p.sage : const Color(0xFF1F1B18)),
+                        progress: book.readProgressRatio,
                       );
                     },
                   ),

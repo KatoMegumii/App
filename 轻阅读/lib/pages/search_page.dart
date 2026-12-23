@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
+import '../theme/studio_theme.dart';
 import '../widgets/book_cover.dart';
 import 'book_detail_page.dart';
+import 'reader_page.dart';
 
 class SearchPage extends StatefulWidget {
   final AppState appState;
@@ -22,6 +24,14 @@ class _SearchPageState extends State<SearchPage> {
   int _completedSources = 0;
   int _totalSources = 0;
   int _searchRunId = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.appState.nasAllItems.isEmpty) {
+      widget.appState.refreshNasWarehouseRecursive();
+    }
+  }
 
   @override
   void dispose() {
@@ -190,7 +200,7 @@ class _SearchPageState extends State<SearchPage> {
             ),
           Expanded(
             child: _results.isEmpty && !_searching
-                ? _buildHistoryView(history)
+                ? _buildLocalAndHistoryView(history)
                 : ListView.separated(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                     itemCount: _results.length,
@@ -329,6 +339,127 @@ class _SearchPageState extends State<SearchPage> {
         ],
       ),
     );
+  }
+
+  Widget _buildLocalAndHistoryView(List<String> history) {
+    final p = StudioPalette.of(context);
+    final q = _queryCtrl.text.trim().toLowerCase();
+
+    if (q.isNotEmpty) {
+      final shelfHits = widget.appState.bookshelf
+          .where((b) =>
+              b.name.toLowerCase().contains(q) ||
+              b.author.toLowerCase().contains(q))
+          .take(15)
+          .toList();
+      final nasHits = widget.appState.nasAllItems
+          .where((it) =>
+              it.displayTitle.toLowerCase().contains(q) ||
+              it.author.toLowerCase().contains(q) ||
+              it.path.toLowerCase().contains(q))
+          .take(20)
+          .toList();
+
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+        children: [
+          FilledButton.icon(
+            onPressed: () => _startSearch(_queryCtrl.text),
+            icon: const Icon(Icons.travel_explore_rounded),
+            label: Text('在全网书源中搜索「${_queryCtrl.text.trim()}」'),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            '我的书架匹配 (${shelfHits.length})',
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.ink3),
+          ),
+          const SizedBox(height: 8),
+          if (shelfHits.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Text('书架中暂无匹配', style: TextStyle(fontSize: 13, color: p.ink3)),
+            )
+          else
+            ...shelfHits.map((b) => Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    leading: BookCover(
+                      imageUrl: widget.appState.resolveCover(b.coverUrl),
+                      title: b.name,
+                      author: b.author,
+                      width: 40,
+                      height: 56,
+                      showShadow: false,
+                    ),
+                    title: Text(b.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(
+                      '${b.author.isEmpty ? "未知作者" : b.author} · ${b.formatBadge}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => ReaderPage(appState: widget.appState, book: b),
+                        ),
+                      );
+                    },
+                  ),
+                )),
+          const SizedBox(height: 10),
+          Text(
+            'NAS 本地仓库匹配 (${nasHits.length})',
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.ink3),
+          ),
+          const SizedBox(height: 8),
+          if (nasHits.isEmpty)
+            Text('NAS 仓库中暂无匹配', style: TextStyle(fontSize: 13, color: p.ink3))
+          else
+            ...nasHits.map((it) => Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    leading: BookCover(
+                      imageUrl: it.coverUrl.isNotEmpty
+                          ? widget.appState.resolveCover(it.coverUrl)
+                          : '',
+                      title: it.displayTitle,
+                      author: it.author,
+                      width: 40,
+                      height: 56,
+                      showShadow: false,
+                    ),
+                    title: Text(it.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(
+                      '${it.formatBadge} · ${it.path}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () async {
+                      try {
+                        final book = await widget.appState.openNasWarehouseItem(
+                          it.path,
+                          addToShelf: true,
+                        );
+                        if (!mounted) return;
+                        await Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => ReaderPage(appState: widget.appState, book: book),
+                          ),
+                        );
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('打开失败：$e')),
+                          );
+                        }
+                      }
+                    },
+                  ),
+                )),
+        ],
+      );
+    }
+    return _buildHistoryView(history);
   }
 
   Widget _buildHistoryView(List<String> history) {

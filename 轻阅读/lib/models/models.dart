@@ -92,6 +92,35 @@ class BookItem {
     return left < 0 ? 0 : left;
   }
 
+  bool get isLocal => origin == 'loc_book';
+
+  bool get isNasWarehouse => bookUrl.startsWith('nas://');
+
+  bool get isManga {
+    if (type == 2) return true;
+    final lower = bookUrl.toLowerCase();
+    return lower.endsWith('.cbz') ||
+        lower.endsWith('.zip') ||
+        originName.contains('漫画') ||
+        originName.toUpperCase().contains('CBZ');
+  }
+
+  String get formatBadge {
+    final lower = bookUrl.toLowerCase();
+    if (isManga) return lower.endsWith('.cbz') ? 'CBZ' : '漫画';
+    if (isLocal) {
+      if (lower.endsWith('.epub')) return 'EPUB';
+      if (lower.endsWith('.txt')) return 'TXT';
+      return '本地';
+    }
+    return '连载';
+  }
+
+  double get readProgressRatio {
+    if (totalChapterNum <= 0) return 0.0;
+    return ((durChapterIndex + 1) / totalChapterNum).clamp(0.0, 1.0);
+  }
+
   BookItem copyWith({
     String? bookUrl,
     String? tocUrl,
@@ -1060,4 +1089,178 @@ class GroupedSearchResult {
     required this.primary,
     required this.sources,
   });
+}
+
+class NasLibraryItem {
+  final String name;
+  final String path;
+  final String bookUrl;
+  final bool isDir;
+  final String format; // dir, epub, txt, cbz, manga_dir
+  final bool isManga;
+  final String title;
+  final String author;
+  final String intro;
+  final int size;
+  final int mtime;
+  final int childCount;
+  final int directImageCount;
+  final int subMangaChapters;
+  final bool hasCover;
+  final String coverUrl;
+  final bool inShelf;
+  final int durChapterIndex;
+  final int totalChapterNum;
+  final String durChapterTitle;
+
+  const NasLibraryItem({
+    required this.name,
+    required this.path,
+    required this.bookUrl,
+    this.isDir = false,
+    this.format = '',
+    this.isManga = false,
+    this.title = '',
+    this.author = '',
+    this.intro = '',
+    this.size = 0,
+    this.mtime = 0,
+    this.childCount = 0,
+    this.directImageCount = 0,
+    this.subMangaChapters = 0,
+    this.hasCover = false,
+    this.coverUrl = '',
+    this.inShelf = false,
+    this.durChapterIndex = 0,
+    this.totalChapterNum = 0,
+    this.durChapterTitle = '',
+  });
+
+  String get displayTitle => title.isNotEmpty ? title : name;
+
+  String get formatBadge {
+    switch (format.toLowerCase()) {
+      case 'epub':
+        return 'EPUB';
+      case 'txt':
+        return 'TXT';
+      case 'cbz':
+      case 'zip':
+        return 'CBZ';
+      case 'manga_dir':
+        return '漫画';
+      default:
+        return isManga ? '漫画' : format.toUpperCase();
+    }
+  }
+
+  factory NasLibraryItem.fromJson(Map<String, dynamic> j) {
+    int toInt(dynamic v) {
+      if (v is int) return v;
+      if (v is num) return v.toInt();
+      return int.tryParse(v?.toString() ?? '') ?? 0;
+    }
+
+    return NasLibraryItem(
+      name: (j['name'] ?? '').toString(),
+      path: (j['path'] ?? '').toString(),
+      bookUrl: (j['bookUrl'] ?? '').toString(),
+      isDir: j['isDir'] == true,
+      format: (j['format'] ?? '').toString(),
+      isManga: j['isManga'] == true,
+      title: (j['title'] ?? '').toString(),
+      author: (j['author'] ?? '').toString(),
+      intro: (j['intro'] ?? '').toString(),
+      size: toInt(j['size']),
+      mtime: toInt(j['mtime']),
+      childCount: toInt(j['childCount']),
+      directImageCount: toInt(j['directImageCount']),
+      subMangaChapters: toInt(j['subMangaChapters']),
+      hasCover: j['hasCover'] == true,
+      coverUrl: (j['coverUrl'] ?? '').toString(),
+      inShelf: j['inShelf'] == true,
+      durChapterIndex: toInt(j['durChapterIndex']),
+      totalChapterNum: toInt(j['totalChapterNum']),
+      durChapterTitle: (j['durChapterTitle'] ?? '').toString(),
+    );
+  }
+}
+
+class NasLibraryListing {
+  final String path;
+  final String warehouseRoot;
+  final bool selfIsManga;
+  final List<NasLibraryItem> items;
+
+  const NasLibraryListing({
+    this.path = '',
+    this.warehouseRoot = '/vol4/1000/阅读',
+    this.selfIsManga = false,
+    this.items = const [],
+  });
+
+  factory NasLibraryListing.fromJson(Map<String, dynamic> j) {
+    final raw = j['items'];
+    final items = raw is List
+        ? raw
+            .whereType<Map>()
+            .map((e) => NasLibraryItem.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : <NasLibraryItem>[];
+    return NasLibraryListing(
+      path: (j['path'] ?? '').toString(),
+      warehouseRoot: (j['warehouseRoot'] ?? '/vol4/1000/阅读').toString(),
+      selfIsManga: j['selfIsManga'] == true,
+      items: items,
+    );
+  }
+}
+
+class ArchiveTaskItem {
+  final String taskId;
+  final String bookName;
+  final String bookUrl;
+  final String format;
+  final String status; // queued, fetching, packaging, saving, done, error
+  final String message;
+  final int current;
+  final int total;
+  final String savedPath;
+  final String newBookUrl;
+  final String error;
+
+  const ArchiveTaskItem({
+    required this.taskId,
+    required this.bookName,
+    required this.bookUrl,
+    required this.format,
+    required this.status,
+    required this.message,
+    this.current = 0,
+    this.total = 0,
+    this.savedPath = '',
+    this.newBookUrl = '',
+    this.error = '',
+  });
+
+  bool get isFinished => status == 'done' || status == 'error';
+  double get progress =>
+      status == 'done' ? 1.0 : (total > 0 ? (current / total).clamp(0.0, 1.0) : 0.0);
+
+  factory ArchiveTaskItem.fromJson(Map<String, dynamic> j) {
+    int toInt(dynamic v) => v is num ? v.toInt() : (int.tryParse(v?.toString() ?? '') ?? 0);
+    return ArchiveTaskItem(
+      taskId: (j['taskId'] ?? '').toString(),
+      bookName: (j['bookName'] ?? '').toString(),
+      bookUrl: (j['bookUrl'] ?? '').toString(),
+      format: (j['format'] ?? 'epub').toString(),
+      status: (j['status'] ?? 'queued').toString(),
+      message: (j['message'] ?? '').toString(),
+      current: toInt(j['current']),
+      total: toInt(j['total']),
+      savedPath: (j['savedPath'] ?? '').toString(),
+      newBookUrl: (j['newBookUrl'] ?? '').toString(),
+      error: (j['error'] ?? '').toString(),
+    );
+  }
 }

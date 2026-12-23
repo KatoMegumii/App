@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/display_rate_service.dart';
 import '../state/app_state.dart';
 
 class AppearanceSettingsPage extends StatefulWidget {
@@ -72,11 +73,101 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
 
         return Scaffold(
           appBar: AppBar(
-            title: const Text('外观与主题'),
+            title: const Text('外观与显示'),
           ),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [
+              // 智能可变刷新率控制卡 (VRR / 120Hz 高刷 / 阅读省电降档)
+              AnimatedBuilder(
+                animation: DisplayRateService.instance,
+                builder: (context, _) {
+                  final dr = DisplayRateService.instance;
+                  return Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.speed_rounded, color: cs.primary, size: 20),
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text(
+                                  '屏幕可变刷新率 (高刷节能)',
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                              if (dr.maxHz > 60)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: cs.primaryContainer,
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                  child: Text(
+                                    '最高 ${dr.maxHz.round()}Hz',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: cs.onPrimaryContainer,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            dr.capabilitySummary,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            width: double.infinity,
+                            child: SegmentedButton<RefreshRateMode>(
+                              showSelectedIcon: false,
+                              segments: const [
+                                ButtonSegment(
+                                  value: RefreshRateMode.adaptive,
+                                  label: Text('智能可变'),
+                                ),
+                                ButtonSegment(
+                                  value: RefreshRateMode.alwaysHigh,
+                                  label: Text('始终高刷'),
+                                ),
+                                ButtonSegment(
+                                  value: RefreshRateMode.system,
+                                  label: Text('跟随系统'),
+                                ),
+                              ],
+                              selected: {dr.mode},
+                              onSelectionChanged: (set) {
+                                dr.setMode(set.first);
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            dr.mode.description,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
               // Live MD3 palette preview card
               Card(
                 elevation: 0,

@@ -89,32 +89,43 @@ class _LoginPageState extends State<LoginPage> {
                 children: [
                   if (!widget.allowClose) ...[
                     const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.centerLeft,
+                    Center(
                       child: Container(
-                        width: 64,
-                        height: 64,
+                        width: 72,
+                        height: 72,
                         decoration: BoxDecoration(
-                          color: cs.primaryContainer,
                           borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: cs.outlineVariant),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.10),
+                              blurRadius: 20,
+                              offset: const Offset(0, 8),
+                            ),
+                          ],
                         ),
-                        child: Icon(
-                          Icons.auto_stories_rounded,
-                          size: 34,
-                          color: cs.onPrimaryContainer,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(19),
+                          child: Image.asset(
+                            'assets/icon/app_icon.png',
+                            fit: BoxFit.cover,
+                          ),
                         ),
                       ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 18),
                     Text(
                       '轻阅读',
+                      textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                             fontWeight: FontWeight.bold,
+                            letterSpacing: 1.0,
                           ),
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '连接你的 NAS 轻阅读 3.4.1 后端服务',
+                      '私人 NAS 电子书与漫画书房',
+                      textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             color: cs.onSurfaceVariant,
                           ),

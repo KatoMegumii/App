@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
+import '../widgets/archive_to_nas_sheet.dart';
 import '../widgets/book_cover.dart';
 import 'reader_page.dart';
 
@@ -387,7 +388,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(14),
                     ),
                   ),
                   icon: Icon(
@@ -398,7 +399,34 @@ class _BookDetailPageState extends State<BookDetailPage> {
                   label: Text(inShelf ? '移出书架' : '加入书架'),
                 ),
               ),
-              const SizedBox(width: 12),
+              if (inShelf && !_book.isLocal) ...[
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final archived = await showArchiveToNasSheet(
+                      context: context,
+                      appState: widget.appState,
+                      book: _book,
+                    );
+                    if (archived != null && mounted) {
+                      setState(() => _book = archived);
+                      _openReader();
+                    }
+                  },
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 14,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  icon: const Icon(Icons.inventory_2_outlined, size: 18),
+                  label: const Text('归档存NAS'),
+                ),
+              ],
+              const SizedBox(width: 10),
               Expanded(
                 flex: 2,
                 child: FilledButton.icon(
@@ -406,7 +434,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(14),
                     ),
                   ),
                   icon: const Icon(Icons.menu_book_rounded),
