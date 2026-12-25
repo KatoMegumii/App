@@ -371,13 +371,25 @@ class ReadApiService {
     return (env['errorMsg'] ?? '导入成功').toString();
   }
 
-  Future<String> fetchRawTextFromUrl(String url) async {
+  Future<String> fetchRawTextFromUrl(
+    String url, {
+    Map<String, String>? headers,
+  }) async {
     final uri = Uri.parse(url.trim());
-    final res = await _client.get(uri).timeout(const Duration(seconds: 30));
+    final res = await _client
+        .get(
+          uri,
+          headers: headers ??
+              const {
+                'User-Agent':
+                    'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+              },
+        )
+        .timeout(const Duration(seconds: 30));
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw ApiException('拉取远程书源失败 (HTTP ${res.statusCode})');
     }
-    return utf8.decode(res.bodyBytes);
+    return utf8.decode(res.bodyBytes, allowMalformed: true);
   }
 
   Future<void> toggleBookSource({

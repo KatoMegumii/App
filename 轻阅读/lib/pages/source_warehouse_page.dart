@@ -1,35 +1,8 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+import '../services/source_warehouse_service.dart';
 import '../state/app_state.dart';
 
-class WarehouseSourceItem {
-  final String id;
-  final String title;
-  final String updatedAt;
-  final String sourceCount;
-  final String version;
-  final String flags;
-  final String author;
-  final String downloads;
-  final bool isCollection;
-
-  const WarehouseSourceItem({
-    required this.id,
-    required this.title,
-    this.updatedAt = '',
-    this.sourceCount = '',
-    this.version = '',
-    this.flags = '',
-    this.author = '',
-    this.downloads = '',
-    this.isCollection = true,
-  });
-
-  String get jsonUrl => isCollection
-      ? 'https://www.yckceo.com/yuedu/shuyuans/json/id/$id.json'
-      : 'https://www.yckceo.com/yuedu/shuyuan/json/id/$id.json';
-}
+export '../services/source_warehouse_service.dart' show WarehouseSourceItem;
 
 class SourceWarehousePage extends StatefulWidget {
   final AppState appState;
@@ -41,6 +14,7 @@ class SourceWarehousePage extends StatefulWidget {
 }
 
 class _SourceWarehousePageState extends State<SourceWarehousePage> {
+  final SourceWarehouseService _warehouseService = SourceWarehouseService();
   final TextEditingController _searchCtrl = TextEditingController();
   final List<WarehouseSourceItem> _items = [];
   final Set<String> _importingIds = {};
@@ -52,100 +26,41 @@ class _SourceWarehousePageState extends State<SourceWarehousePage> {
   bool _loading = true;
   bool _hasMore = true;
   String? _error;
+  String _activeHost = SourceWarehouseService.defaultPrimaryMirror;
+  List<String> _knownMirrors = List<String>.from(
+    SourceWarehouseService.defaultMirrors,
+  );
 
   @override
   void initState() {
     super.initState();
-    _load(reset: true);
+    _initAndLoad();
+  }
+
+  Future<void> _initAndLoad() async {
+    final mirrors = await _warehouseService.loadKnownMirrors();
+    final savedActive = await _warehouseService.loadActiveHost();
+    if (mounted) {
+      setState(() {
+        _knownMirrors = mirrors;
+        if (savedActive != null) {
+          _activeHost = savedActive;
+        } else if (mirrors.isNotEmpty) {
+          _activeHost = mirrors.first;
+        }
+      });
+    }
+    await _load(reset: true);
   }
 
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _warehouseService.dispose();
     super.dispose();
   }
 
-  String _stripHtml(String raw) {
-    return raw
-        .replaceAll(RegExp(r'<[^>]*>'), '')
-        .replaceAll('&nbsp;', ' ')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&quot;', '"')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-  }
-
-  List<WarehouseSourceItem> _parseHtml(String html, bool isCollection) {
-    final results = <WarehouseSourceItem>[];
-    final cardRegex = RegExp(
-      r'<div class="ylist"[^>]*>(.*?)</div>\s*</div>',
-      dotAll: true,
-    );
-    final pathSegment = isCollection ? 'shuyuans' : 'shuyuan';
-
-    for (final m in cardRegex.allMatches(html)) {
-      final block = m.group(1) ?? '';
-      final linkMatch = RegExp(
-        'href="/yuedu/$pathSegment/content/id/(\\d+)\\.html"[^>]*>(.*?)</a>',
-        dotAll: true,
-      ).firstMatch(block);
-      if (linkMatch == null) continue;
-
-      final id = linkMatch.group(1) ?? '';
-      final title = _stripHtml(linkMatch.group(2) ?? '');
-      if (id.isEmpty || title.isEmpty) continue;
-
-      final timeMatch = RegExp(
-        r'<p class="m-right"[^>]*>(.*?)</p>',
-        dotAll: true,
-      ).firstMatch(block);
-      final updatedAt = _stripHtml(timeMatch?.group(1) ?? '');
-
-      final badges = RegExp(
-        r'<span class="layui-badge-rim[^"]*"[^>]*>(.*?)</span>',
-        dotAll: true,
-      ).allMatches(block).map((b) => _stripHtml(b.group(1) ?? '')).toList();
-
-      var sourceCount = '';
-      var version = '';
-      var flags = '';
-      var author = '';
-      var downloads = '';
-
-      for (final b in badges) {
-        if (b.startsWith('源数量:')) {
-          sourceCount = b;
-        } else if (b.contains('.X')) {
-          version = b;
-        } else if (b.startsWith('用户:')) {
-          author = b;
-        } else if (b.startsWith('下载:')) {
-          downloads = b;
-        } else if (b.isNotEmpty) {
-          flags = b;
-        }
-      }
-
-      results.add(
-        WarehouseSourceItem(
-          id: id,
-          title: title,
-          updatedAt: updatedAt,
-          sourceCount: sourceCount,
-          version: version,
-          flags: flags,
-          author: author,
-          downloads: downloads,
-          isCollection: isCollection,
-        ),
-      );
-    }
-    return results;
-  }
-
-  Future<void> _load({bool reset = false}) async {
+  Future<void> _load({bool reset = false, String? preferredHost}) async {
     if (reset) {
       _page = 1;
       _items.clear();
@@ -157,44 +72,21 @@ class _SourceWarehousePageState extends State<SourceWarehousePage> {
     });
 
     try {
-      final params = <String, String>{
-        'order1': _orderBy,
-        'order2': '1',
-        'page': _page.toString(),
-      };
-      if (!_isCollectionMode) {
-        params['ver'] = '3';
-      }
-      final q = _searchCtrl.text.trim();
-      if (q.isNotEmpty) {
-        params['keys'] = q;
-      }
-
-      final path = _isCollectionMode
-          ? '/yuedu/shuyuans/index.html'
-          : '/yuedu/shuyuan/index.html';
-      final uri = Uri.https('www.yckceo.com', path, params);
-      final res = await http
-          .get(
-            uri,
-            headers: const {
-              'User-Agent':
-                  'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
-            },
-          )
-          .timeout(const Duration(seconds: 18));
-
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw Exception('源仓库返回错误 (HTTP ${res.statusCode})');
-      }
-
-      final html = utf8.decode(res.bodyBytes);
-      final parsed = _parseHtml(html, _isCollectionMode);
+      final result = await _warehouseService.fetchPage(
+        isCollection: _isCollectionMode,
+        orderBy: _orderBy,
+        page: _page,
+        query: _searchCtrl.text,
+        preferredHost: preferredHost ?? _activeHost,
+      );
 
       if (!mounted) return;
       setState(() {
-        final existingIds = _items.map((e) => '${e.isCollection}_${e.id}').toSet();
-        final fresh = parsed
+        _activeHost = result.activeHost;
+        _knownMirrors = result.knownMirrors;
+        final existingIds =
+            _items.map((e) => '${e.isCollection}_${e.id}').toSet();
+        final fresh = result.items
             .where((e) => !existingIds.contains('${e.isCollection}_${e.id}'))
             .toList();
         _items.addAll(fresh);
@@ -221,8 +113,10 @@ class _SourceWarehousePageState extends State<SourceWarehousePage> {
     final key = '${item.isCollection}_${item.id}';
     setState(() => _importingIds.add(key));
     try {
-      final rawJson =
-          await widget.appState.api.fetchRawTextFromUrl(item.jsonUrl);
+      final rawJson = await _warehouseService.fetchSourceJson(
+        item: item,
+        preferredHost: _activeHost,
+      );
       final msg = await widget.appState.api.saveBookSourcesJson(
         baseUrl: s.baseUrl,
         accessToken: s.accessToken,
@@ -246,14 +140,255 @@ class _SourceWarehousePageState extends State<SourceWarehousePage> {
     }
   }
 
+  Future<void> _showMirrorPicker() async {
+    final customCtrl = TextEditingController(
+      text: (await _warehouseService.loadCustomHost()) ?? '',
+    );
+    var mirrors = await _warehouseService.loadKnownMirrors();
+    var refreshingMirrors = false;
+    String? statusHint;
+
+    if (!mounted) {
+      customCtrl.dispose();
+      return;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  4,
+                  20,
+                  20 + MediaQuery.of(ctx).viewInsets.bottom,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            '源仓库镜像地址',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: refreshingMirrors
+                              ? null
+                              : () async {
+                                  setSheetState(() {
+                                    refreshingMirrors = true;
+                                    statusHint = null;
+                                  });
+                                  try {
+                                    await _warehouseService
+                                        .discoverMirrorsFromReleasePage();
+                                    final updated = await _warehouseService
+                                        .loadKnownMirrors();
+                                    setSheetState(() {
+                                      mirrors = updated;
+                                      statusHint =
+                                          '已从发布页同步 ${updated.length} 个可用节点';
+                                    });
+                                    if (mounted) {
+                                      setState(() => _knownMirrors = updated);
+                                    }
+                                  } catch (e) {
+                                    setSheetState(() {
+                                      statusHint = '同步发布页失败：$e';
+                                    });
+                                  } finally {
+                                    setSheetState(
+                                      () => refreshingMirrors = false,
+                                    );
+                                  }
+                                },
+                          icon: refreshingMirrors
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.sync_rounded, size: 16),
+                          label: const Text('刷新发布页'),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      '主站 www.yckceo.com 已失效，应用会自动在可用镜像间切换，也可手动指定节点。',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    if (statusHint != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        statusHint!,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.primary,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    ...mirrors.map((host) {
+                      final selected = host == _activeHost;
+                      return ListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        leading: Icon(
+                          selected
+                              ? Icons.check_circle_rounded
+                              : Icons.public_rounded,
+                          size: 20,
+                          color: selected ? cs.primary : cs.onSurfaceVariant,
+                        ),
+                        title: Text(
+                          host,
+                          style: TextStyle(
+                            fontWeight:
+                                selected ? FontWeight.w700 : FontWeight.w500,
+                          ),
+                        ),
+                        trailing: selected
+                            ? Text(
+                                '当前使用',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: cs.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              )
+                            : null,
+                        onTap: () async {
+                          await _warehouseService.saveActiveHost(host);
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (mounted) {
+                            setState(() => _activeHost = host);
+                            _load(reset: true, preferredHost: host);
+                          }
+                        },
+                      );
+                    }),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: customCtrl,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: '自定义镜像域名',
+                              hintText: '例如 www.yck2027.vip',
+                              border: OutlineInputBorder(),
+                            ),
+                            keyboardType: TextInputType.url,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () async {
+                            final raw = customCtrl.text.trim();
+                            if (raw.isEmpty) {
+                              await _warehouseService.saveCustomHost(null);
+                              final updated =
+                                  await _warehouseService.loadKnownMirrors();
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              if (mounted) {
+                                final fallback = updated.isNotEmpty
+                                    ? updated.first
+                                    : SourceWarehouseService
+                                        .defaultPrimaryMirror;
+                                setState(() {
+                                  _knownMirrors = updated;
+                                  _activeHost = fallback;
+                                });
+                                _load(reset: true, preferredHost: fallback);
+                              }
+                              return;
+                            }
+                            final normalized =
+                                SourceWarehouseService.normalizeHost(raw);
+                            if (normalized == null) {
+                              setSheetState(() {
+                                statusHint = '请输入有效的域名（如 www.yck2027.vip）';
+                              });
+                              return;
+                            }
+                            await _warehouseService.saveCustomHost(normalized);
+                            final updated =
+                                await _warehouseService.loadKnownMirrors();
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (mounted) {
+                              setState(() {
+                                _knownMirrors = updated;
+                                _activeHost = normalized;
+                              });
+                              _load(reset: true, preferredHost: normalized);
+                            }
+                          },
+                          child: const Text('使用'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    customCtrl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('源仓库'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('源仓库'),
+            Text(
+              _activeHost,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w400,
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
         actions: [
+          IconButton(
+            tooltip: '切换镜像地址 (${_knownMirrors.length} 个节点)',
+            icon: const Icon(Icons.dns_outlined),
+            onPressed: _showMirrorPicker,
+          ),
           IconButton(
             tooltip: '刷新',
             icon: const Icon(Icons.refresh_rounded),
@@ -298,6 +433,7 @@ class _SourceWarehousePageState extends State<SourceWarehousePage> {
                   WidgetStatePropertyAll(cs.surfaceContainerHighest),
               hintText: _isCollectionMode ? '搜索书源合集关键词...' : '搜索单个书源关键词...',
               leading: const Icon(Icons.search_rounded),
+              onChanged: (_) => setState(() {}),
               trailing: [
                 if (_searchCtrl.text.isNotEmpty)
                   IconButton(
@@ -359,9 +495,20 @@ class _SourceWarehousePageState extends State<SourceWarehousePage> {
                                 style: TextStyle(color: cs.onSurfaceVariant),
                               ),
                               const SizedBox(height: 12),
-                              FilledButton.tonal(
-                                onPressed: () => _load(reset: true),
-                                child: const Text('重试'),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 8,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  FilledButton.tonal(
+                                    onPressed: () => _load(reset: true),
+                                    child: const Text('重试'),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: _showMirrorPicker,
+                                    child: const Text('切换镜像'),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
