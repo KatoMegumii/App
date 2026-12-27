@@ -1,9 +1,14 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <compressapi.h>
+
+#include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
+
 #include "build_hash.h"
 
 #ifndef BUILD_HASH
@@ -12,11 +17,38 @@
 
 namespace fs = std::filesystem;
 
-static void ShowError(const std::wstring& msg) {
+namespace {
+
+constexpr char kFooterMagic[8] = {'Q', 'R', 'P', 'K', 'G', '0', '0', '1'};
+constexpr uint64_t kFooterSize = 32;
+
+struct OverlayFooter {
+    char magic[8];
+    uint64_t comp_size;
+    uint64_t raw_size;
+    uint64_t flags;
+};
+
+static_assert(sizeof(OverlayFooter) == kFooterSize, "Unexpected footer size");
+
+void ShowError(const std::wstring& msg) {
     MessageBoxW(nullptr, msg.c_str(), L"\u8F7B\u9605\u8BFB", MB_OK | MB_ICONERROR);
 }
 
-static fs::path GetCacheRoot() {
+std::wstring GetSelfExecutablePath() {
+    std::wstring buf(MAX_PATH, L'\0');
+    for (;;) {
+        DWORD len = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        if (len == 0) return {};
+        if (len < buf.size() - 1) {
+            buf.resize(len);
+            return buf;
+        }
+        buf.resize(buf.size() * 2);
+    }
+}
+
+fs::path GetCacheRoot() {
     wchar_t buf[32768];
     DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, 32768);
     if (len > 0 && len < 32768) {
@@ -29,81 +61,176 @@ static fs::path GetCacheRoot() {
     return fs::temp_directory_path() / L"QingReadPortable";
 }
 
-static bool ExtractPayloadResource(const fs::path& zipPath) {
-    HRSRC hRes = FindResourceW(nullptr, MAKEINTRESOURCEW(102), RT_RCDATA);
-    if (!hRes) return false;
-    DWORD size = SizeofResource(nullptr, hRes);
-    if (size == 0) return false;
-    HGLOBAL hMem = LoadResource(nullptr, hRes);
-    if (!hMem) return false;
-    const void* data = LockResource(hMem);
-    if (!data) return false;
+bool ReadExact(HANDLE hFile, void* dst, uint64_t totalBytes) {
+    uint8_t* ptr = static_cast<uint8_t*>(dst);
+    uint64_t remaining = totalBytes;
+    while (remaining > 0) {
+        DWORD chunk = remaining > 0x40000000ULL
+            ? 0x40000000U
+            : static_cast<DWORD>(remaining);
+        DWORD readNow = 0;
+        if (!ReadFile(hFile, ptr, chunk, &readNow, nullptr) || readNow == 0) {
+            return false;
+        }
+        ptr += readNow;
+        remaining -= readNow;
+    }
+    return true;
+}
+
+bool ReadAndDecompressOverlay(std::vector<uint8_t>& outRaw) {
+    std::wstring selfPath = GetSelfExecutablePath();
+    if (selfPath.empty()) return false;
 
     HANDLE hFile = CreateFileW(
-        zipPath.c_str(),
-        GENERIC_WRITE,
-        0,
+        selfPath.c_str(),
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_DELETE,
         nullptr,
-        CREATE_ALWAYS,
+        OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL,
         nullptr);
     if (hFile == INVALID_HANDLE_VALUE) return false;
 
-    const char* ptr = static_cast<const char*>(data);
-    DWORD remaining = size;
-    while (remaining > 0) {
-        DWORD written = 0;
-        if (!WriteFile(hFile, ptr, remaining, &written, nullptr) || written == 0) {
-            CloseHandle(hFile);
-            return false;
-        }
-        ptr += written;
-        remaining -= written;
-    }
-    CloseHandle(hFile);
-    return true;
-}
-
-static bool UnzipWithSystemTar(const fs::path& zipPath, const fs::path& targetDir) {
-    wchar_t sysDir[MAX_PATH];
-    UINT len = GetSystemDirectoryW(sysDir, MAX_PATH);
-    fs::path tarExe = (len > 0 && len < MAX_PATH)
-        ? (fs::path(sysDir) / L"tar.exe")
-        : fs::path(L"tar.exe");
-
-    std::wstring cmd = L"\"" + tarExe.wstring() + L"\" -xf \"" +
-                       zipPath.wstring() + L"\" -C \"" +
-                       targetDir.wstring() + L"\"";
-    std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
-    cmdBuf.push_back(L'\0');
-
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(
-            nullptr,
-            cmdBuf.data(),
-            nullptr,
-            nullptr,
-            FALSE,
-            CREATE_NO_WINDOW,
-            nullptr,
-            targetDir.c_str(),
-            &si,
-            &pi)) {
+    LARGE_INTEGER fileSize{};
+    if (!GetFileSizeEx(hFile, &fileSize) ||
+        static_cast<uint64_t>(fileSize.QuadPart) <= kFooterSize) {
+        CloseHandle(hFile);
         return false;
     }
 
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD exitCode = 1;
-    GetExitCodeProcess(pi.hProcess, &exitCode);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return exitCode == 0;
+    LARGE_INTEGER seekPos{};
+    seekPos.QuadPart = fileSize.QuadPart - static_cast<LONGLONG>(kFooterSize);
+    if (!SetFilePointerEx(hFile, seekPos, nullptr, FILE_BEGIN)) {
+        CloseHandle(hFile);
+        return false;
+    }
+
+    OverlayFooter footer{};
+    if (!ReadExact(hFile, &footer, kFooterSize)) {
+        CloseHandle(hFile);
+        return false;
+    }
+
+    if (std::memcmp(footer.magic, kFooterMagic, sizeof(kFooterMagic)) != 0 ||
+        footer.comp_size == 0 ||
+        footer.raw_size == 0 ||
+        footer.comp_size + kFooterSize >= static_cast<uint64_t>(fileSize.QuadPart)) {
+        CloseHandle(hFile);
+        return false;
+    }
+
+    seekPos.QuadPart =
+        fileSize.QuadPart - static_cast<LONGLONG>(kFooterSize + footer.comp_size);
+    if (!SetFilePointerEx(hFile, seekPos, nullptr, FILE_BEGIN)) {
+        CloseHandle(hFile);
+        return false;
+    }
+
+    std::vector<uint8_t> compressed(static_cast<size_t>(footer.comp_size));
+    bool readOk = ReadExact(hFile, compressed.data(), footer.comp_size);
+    CloseHandle(hFile);
+    if (!readOk) return false;
+
+    DECOMPRESSOR_HANDLE decompressor = nullptr;
+    if (!CreateDecompressor(COMPRESS_ALGORITHM_LZMS, nullptr, &decompressor)) {
+        return false;
+    }
+
+    outRaw.resize(static_cast<size_t>(footer.raw_size));
+    SIZE_T actualSize = 0;
+    BOOL ok = Decompress(
+        decompressor,
+        compressed.data(),
+        compressed.size(),
+        outRaw.data(),
+        outRaw.size(),
+        &actualSize);
+    CloseDecompressor(decompressor);
+
+    if (!ok || actualSize != outRaw.size()) {
+        outRaw.clear();
+        return false;
+    }
+    return true;
 }
+
+std::wstring Utf8ToWide(const char* data, size_t len) {
+    if (len == 0) return {};
+    int needed = MultiByteToWideChar(CP_UTF8, 0, data, static_cast<int>(len), nullptr, 0);
+    if (needed <= 0) return {};
+    std::wstring wide(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, data, static_cast<int>(len), wide.data(), needed);
+    return wide;
+}
+
+bool UnpackBundleInMemory(const std::vector<uint8_t>& raw, const fs::path& targetDir) {
+    size_t offset = 0;
+    auto readU32 = [&](uint32_t& out) -> bool {
+        if (offset + 4 > raw.size()) return false;
+        std::memcpy(&out, raw.data() + offset, 4);
+        offset += 4;
+        return true;
+    };
+    auto readU64 = [&](uint64_t& out) -> bool {
+        if (offset + 8 > raw.size()) return false;
+        std::memcpy(&out, raw.data() + offset, 8);
+        offset += 8;
+        return true;
+    };
+
+    uint32_t fileCount = 0;
+    if (!readU32(fileCount) || fileCount == 0 || fileCount > 50000) {
+        return false;
+    }
+
+    std::error_code ec;
+    for (uint32_t i = 0; i < fileCount; ++i) {
+        uint32_t pathLen = 0;
+        if (!readU32(pathLen) || pathLen == 0 || offset + pathLen > raw.size()) {
+            return false;
+        }
+        std::string relUtf8(reinterpret_cast<const char*>(raw.data() + offset), pathLen);
+        offset += pathLen;
+
+        uint64_t fileSize = 0;
+        if (!readU64(fileSize) || offset + fileSize > raw.size()) {
+            return false;
+        }
+
+        // Guard against unsafe relative paths
+        if (relUtf8.find("..") != std::string::npos ||
+            relUtf8[0] == '/' ||
+            relUtf8[0] == '\\' ||
+            relUtf8.find(':') != std::string::npos) {
+            return false;
+        }
+
+        std::wstring relWide = Utf8ToWide(relUtf8.data(), relUtf8.size());
+        if (relWide.empty()) return false;
+
+        fs::path destPath = targetDir / fs::path(relWide);
+        if (destPath.has_parent_path()) {
+            fs::create_directories(destPath.parent_path(), ec);
+            if (ec) return false;
+        }
+
+        std::ofstream ofs(destPath, std::ios::binary | std::ios::trunc);
+        if (!ofs) return false;
+        if (fileSize > 0) {
+            ofs.write(
+                reinterpret_cast<const char*>(raw.data() + offset),
+                static_cast<std::streamsize>(fileSize));
+            if (!ofs) return false;
+        }
+        ofs.close();
+        offset += static_cast<size_t>(fileSize);
+    }
+
+    return true;
+}
+
+}  // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR lpCmdLine, int) {
     std::error_code ec;
@@ -119,15 +246,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR lpCmdLine, int) {
             return 1;
         }
 
-        fs::path zipPath = targetDir / L"payload.zip";
-        if (!ExtractPayloadResource(zipPath)) {
-            ShowError(L"Failed to extract embedded application payload.");
+        std::vector<uint8_t> rawBundle;
+        if (!ReadAndDecompressOverlay(rawBundle)) {
+            ShowError(L"Failed to read embedded application bundle.");
             return 1;
         }
 
-        bool ok = UnzipWithSystemTar(zipPath, targetDir);
-        fs::remove(zipPath, ec);
-        if (!ok || !fs::exists(appExe, ec)) {
+        if (!UnpackBundleInMemory(rawBundle, targetDir) || !fs::exists(appExe, ec)) {
             ShowError(L"Failed to unpack application files.");
             return 1;
         }
