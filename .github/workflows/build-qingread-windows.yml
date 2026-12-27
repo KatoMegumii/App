@@ -56,7 +56,7 @@ jobs:
           flutter analyze --no-fatal-infos
           flutter build windows --release
 
-      - name: Package Single-File Portable EXE
+      - name: Prepare Clean Portable Bundle (No SFX Dropper)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -69,11 +69,12 @@ jobs:
             throw "qingread.exe not found in $releaseDir"
           }
 
-          $packDir = "C:\qingread_portable"
-          if (Test-Path $packDir) { Remove-Item -Recurse -Force $packDir }
-          New-Item -ItemType Directory -Force -Path $packDir | Out-Null
+          $bundleDir = "$env:GITHUB_WORKSPACE\qingread-windows-portable"
+          if (Test-Path $bundleDir) { Remove-Item -Recurse -Force $bundleDir }
+          New-Item -ItemType Directory -Force -Path $bundleDir | Out-Null
+          Copy-Item -Path "$releaseDir\*" -Destination $bundleDir -Recurse -Force
 
-          # Bundle MSVC runtime DLLs so the portable EXE runs even on fresh Windows PCs
+          # Bundle MSVC runtime DLLs so the portable folder runs on fresh Windows PCs
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vsPath = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (-not $vsPath) {
@@ -92,7 +93,7 @@ jobs:
                 foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
                   $srcDll = Join-Path $crtDir $dll
                   if (Test-Path $srcDll) {
-                    Copy-Item -Path $srcDll -Destination $releaseDir -Force
+                    Copy-Item -Path $srcDll -Destination $bundleDir -Force
                   }
                 }
                 break
@@ -100,45 +101,20 @@ jobs:
             }
           }
 
-          # Compress Release directory into payload.zip
-          $payloadZip = "$packDir\payload.zip"
-          python -c "import os, zipfile; root = r'$releaseDir'; zf = zipfile.ZipFile(r'$payloadZip', 'w', zipfile.ZIP_DEFLATED, compresslevel=9); [zf.write(os.path.join(dp, fn), os.path.relpath(os.path.join(dp, fn), root)) for dp, _, fns in os.walk(root) for fn in fns]; zf.close()"
-
-          $hash = (Get-FileHash -Path $payloadZip -Algorithm SHA256).Hash.Substring(0, 12).ToLower()
-          Write-Host "Payload SHA256 prefix: $hash"
-
-          Copy-Item -Path "$buildDir\windows\runner\resources\app_icon.ico" -Destination "$packDir\app_icon.ico" -Force
-          Copy-Item -Path ".github\scripts\portable_launcher.cpp" -Destination "$packDir\portable_launcher.cpp" -Force
-
-          Set-Content -Path "$packDir\build_hash.h" -Value "#pragma once`r`n#define BUILD_HASH L`"$hash`"" -Encoding ASCII
-
-          $rcContent = @"
-          101 ICON "app_icon.ico"
-          102 RCDATA "payload.zip"
+          $readme = @"
+          轻阅读 Windows 便携绿色版
+          ==========================
+          直接双击 qingread.exe 即可运行（无需安装）。
+          建议右键 qingread.exe -> 发送到 -> 桌面快捷方式，方便日常打开。
+          升级时直接覆盖解压到此文件夹即可，登录状态、窗口位置与偏好均会自动保留。
           "@
-          Set-Content -Path "$packDir\portable_launcher.rc" -Value $rcContent -Encoding ASCII
+          Set-Content -Path "$bundleDir\使用说明.txt" -Value $readme -Encoding UTF8
 
-          $outExe = "$env:GITHUB_WORKSPACE\qingread-windows-portable.exe"
-          $cmdScript = @"
-          @echo off
-          call "$vsPath\Common7\Tools\VsDevCmd.bat" -arch=amd64 -no_logo
-          if errorlevel 1 exit /b 1
-          cd /d "$packDir"
-          rc.exe /nologo /fo portable_launcher.res portable_launcher.rc
-          if errorlevel 1 exit /b 1
-          cl.exe /nologo /O2 /MT /std:c++17 /EHsc /DUNICODE /D_UNICODE portable_launcher.cpp portable_launcher.res /Fe:"$outExe" /link /SUBSYSTEM:WINDOWS user32.lib shell32.lib
-          if errorlevel 1 exit /b 1
-          "@
-          Set-Content -Path "$packDir\build_launcher.cmd" -Value $cmdScript -Encoding ASCII
-          cmd.exe /c "$packDir\build_launcher.cmd"
-          if ($LASTEXITCODE -ne 0) { throw "Failed to compile portable launcher" }
+          Get-ChildItem -Path $bundleDir | Format-Table Name, Length -AutoSize
 
-          $sizeMB = [math]::Round((Get-Item $outExe).Length / 1MB, 2)
-          Write-Host "Built single-file portable EXE: $outExe ($sizeMB MB)"
-
-      - name: Upload Windows Portable EXE
+      - name: Upload Windows Portable Bundle
         uses: actions/upload-artifact@v4
         with:
           name: qingread-windows-portable
-          path: qingread-windows-portable.exe
+          path: qingread-windows-portable/
           retention-days: 14
