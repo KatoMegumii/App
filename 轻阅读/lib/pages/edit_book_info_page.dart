@@ -9,11 +9,13 @@ import '../widgets/book_cover.dart';
 class EditBookInfoPage extends StatefulWidget {
   final AppState appState;
   final BookItem book;
+  final bool autoSearchMissingInfo;
 
   const EditBookInfoPage({
     super.key,
     required this.appState,
     required this.book,
+    this.autoSearchMissingInfo = false,
   });
 
   @override
@@ -25,6 +27,7 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
   late final TextEditingController _authorCtrl;
   late final TextEditingController _coverCtrl;
   late final TextEditingController _introCtrl;
+  late final String _originalCoverUrl;
 
   bool _saving = false;
   bool _searchingCovers = false;
@@ -35,10 +38,47 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
   @override
   void initState() {
     super.initState();
+    _originalCoverUrl = widget.book.coverUrl.trim();
     _nameCtrl = TextEditingController(text: widget.book.name);
     _authorCtrl = TextEditingController(text: widget.book.author);
     _coverCtrl = TextEditingController(text: widget.book.coverUrl);
     _introCtrl = TextEditingController(text: widget.book.intro);
+
+    if (widget.autoSearchMissingInfo && _isMissingMetadata()) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchCoversOnline(isAuto: true);
+      });
+    }
+  }
+
+  bool _isMissingMetadata() {
+    final cover = _coverCtrl.text.trim();
+    final author = _authorCtrl.text.trim();
+    final intro = _introCtrl.text.trim();
+    final validAuthor =
+        author.isNotEmpty && author != '未知' && author != '未知作者';
+    return cover.isEmpty || !validAuthor || intro.isEmpty;
+  }
+
+  bool _isOriginalCoverCandidate(BookItem cand) {
+    return _originalCoverUrl.isNotEmpty &&
+        cand.coverUrl.trim() == _originalCoverUrl;
+  }
+
+  BookItem? _buildOriginalCoverCandidate() {
+    if (_originalCoverUrl.isEmpty) return null;
+    return widget.book.copyWith(
+      coverUrl: _originalCoverUrl,
+      originName: '原封面',
+    );
+  }
+
+  List<BookItem> _composeCandidates(List<BookItem> onlineFound) {
+    final orig = _buildOriginalCoverCandidate();
+    return [
+      if (orig != null) orig,
+      ...onlineFound,
+    ];
   }
 
   @override
@@ -50,12 +90,14 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
     super.dispose();
   }
 
-  Future<void> _searchCoversOnline() async {
+  Future<void> _searchCoversOnline({bool isAuto = false}) async {
     final keyword = _nameCtrl.text.trim();
     if (keyword.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先填写书名再搜索封面')),
-      );
+      if (!isAuto) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('请先填写书名再搜索封面')),
+        );
+      }
       return;
     }
     final s = widget.appState.server;
@@ -63,19 +105,24 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
 
     final sources = widget.appState.sources.where((e) => e.enabled).toList();
     if (sources.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('后端暂无可用书源，无法联网搜封面')),
-      );
+      if (!isAuto) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('后端暂无可用书源，无法联网搜封面')),
+        );
+      }
       return;
     }
 
+    final initialCandidates = _composeCandidates(const []);
     setState(() {
       _searchingCovers = true;
-      _coverCandidates = [];
+      _coverCandidates = initialCandidates;
       _coverResolutions.clear();
     });
 
-    final seenCovers = <String>{};
+    final seenCovers = <String>{
+      if (_originalCoverUrl.isNotEmpty) _originalCoverUrl,
+    };
     final found = <BookItem>[];
     final authorFilter = _authorCtrl.text.trim().toLowerCase();
     final targetSources = sources.take(18).toList();
@@ -108,7 +155,7 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
           }
           if (mounted) {
             setState(() {
-              _coverCandidates = List<BookItem>.from(found);
+              _coverCandidates = _composeCandidates(found);
             });
           }
         } catch (_) {}
@@ -117,16 +164,20 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
 
     await Future.wait(List.generate(5, (_) => worker()));
 
-    // Measure actual pixel resolution of every candidate, sort sharpest first,
-    // and automatically apply the clearest cover by default.
-    if (mounted && found.isNotEmpty) {
+    // Measure actual pixel resolution of original cover + online candidates,
+    // sort online candidates sharpest first while keeping "原封面" pinned first.
+    if (mounted && (found.isNotEmpty || _originalCoverUrl.isNotEmpty)) {
+      final probeUrls = <String>[
+        if (_originalCoverUrl.isNotEmpty) _originalCoverUrl,
+        ...found.take(16).map((c) => c.coverUrl),
+      ];
       await Future.wait(
-        found.take(16).map((cand) async {
-          final resolved = widget.appState.resolveCover(cand.coverUrl);
+        probeUrls.map((rawUrl) async {
+          final resolved = widget.appState.resolveCover(rawUrl);
           final res =
               await CoverCacheService.instance.probeCoverResolution(resolved);
           if (res != null && mounted) {
-            _coverResolutions[cand.coverUrl] = res;
+            _coverResolutions[rawUrl] = res;
           }
         }),
       );
@@ -136,33 +187,49 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
         return sb.compareTo(sa);
       });
       if (mounted) {
-        final best = found.first;
-        final bestRes = _coverResolutions[best.coverUrl];
+        final hadCoverBefore = _coverCtrl.text.trim().isNotEmpty;
+        final best = found.isNotEmpty ? found.first : null;
+        final bestRes = best != null ? _coverResolutions[best.coverUrl] : null;
+        final bestAuthor = found
+            .map((e) => e.author.trim())
+            .firstWhere((e) => e.isNotEmpty, orElse: () => '');
+        final bestIntro = found
+            .map((e) => e.intro.trim())
+            .firstWhere((e) => e.isNotEmpty, orElse: () => '');
+
         setState(() {
-          _coverCandidates = List<BookItem>.from(found);
-          _coverCtrl.text = best.coverUrl;
-          if (_authorCtrl.text.trim().isEmpty && best.author.isNotEmpty) {
-            _authorCtrl.text = best.author;
+          _coverCandidates = _composeCandidates(found);
+          // Only auto-apply an online cover when the book didn't already have one.
+          // If it already had a cover, preserve it and let the user pick from candidates.
+          if (!hadCoverBefore && best != null) {
+            _coverCtrl.text = best.coverUrl;
           }
-          if (_introCtrl.text.trim().isEmpty && best.intro.isNotEmpty) {
-            _introCtrl.text = best.intro;
+          final curAuthor = _authorCtrl.text.trim();
+          if ((curAuthor.isEmpty || curAuthor == '未知' || curAuthor == '未知作者') &&
+              bestAuthor.isNotEmpty) {
+            _authorCtrl.text = bestAuthor;
+          }
+          if (_introCtrl.text.trim().isEmpty && bestIntro.isNotEmpty) {
+            _introCtrl.text = bestIntro;
           }
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              bestRes != null
+
+        if (found.isNotEmpty) {
+          final tip = hadCoverBefore
+              ? '已匹配 ${found.length} 个候选封面，保留原封面（可在下方点选切换）'
+              : (bestRes != null
                   ? '已默认选用最清晰封面（${bestRes.label}，共 ${found.length} 个候选按清晰度排序）'
-                  : '已自动匹配 ${found.length} 个候选封面并默认填入最佳项',
-            ),
-          ),
-        );
+                  : '已自动匹配 ${found.length} 个候选封面并默认填入最佳项');
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(tip)),
+          );
+        }
       }
     }
 
     if (mounted) {
       setState(() => _searchingCovers = false);
-      if (found.isEmpty) {
+      if (found.isEmpty && !isAuto) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('未搜到匹配封面，可尝试简化书名或本地上传图片')),
         );
@@ -328,7 +395,7 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
             runSpacing: 8,
             children: [
               FilledButton.tonalIcon(
-                onPressed: _searchingCovers ? null : _searchCoversOnline,
+                onPressed: _searchingCovers ? null : () => _searchCoversOnline(),
                 icon: _searchingCovers
                     ? const SizedBox(
                         width: 16,
@@ -343,12 +410,23 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
                 icon: const Icon(Icons.upload_rounded),
                 label: Text(_uploadingCover ? '上传中...' : '从本地选图'),
               ),
+              if (_originalCoverUrl.isNotEmpty &&
+                  _coverCtrl.text.trim() != _originalCoverUrl)
+                OutlinedButton.icon(
+                  onPressed: () {
+                    setState(() => _coverCtrl.text = _originalCoverUrl);
+                  },
+                  icon: const Icon(Icons.restore_rounded),
+                  label: const Text('恢复原封面'),
+                ),
             ],
           ),
           if (_coverCandidates.isNotEmpty) ...[
             const SizedBox(height: 14),
             Text(
-              '已按清晰度从高到低排序并默认选中最清晰封面（可点选切换）',
+              _originalCoverUrl.isNotEmpty
+                  ? '已保留「原封面」在首位，其余候选按清晰度从高到低排序（可点选切换）'
+                  : '已按清晰度从高到低排序并默认选中最清晰封面（可点选切换）',
               style: Theme.of(context)
                   .textTheme
                   .labelMedium
@@ -356,32 +434,44 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
             ),
             const SizedBox(height: 8),
             SizedBox(
-              height: 154,
+              height: 158,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: _coverCandidates.length,
                 separatorBuilder: (_, __) => const SizedBox(width: 10),
                 itemBuilder: (_, idx) {
                   final cand = _coverCandidates[idx];
-                  final selected = _coverCtrl.text.trim() == cand.coverUrl.trim();
+                  final isOriginal = _isOriginalCoverCandidate(cand);
+                  final selected =
+                      _coverCtrl.text.trim() == cand.coverUrl.trim();
                   final res = _coverResolutions[cand.coverUrl];
+                  final label = isOriginal
+                      ? (res != null ? '原封面 · ${res.label}' : '原封面')
+                      : (res != null
+                          ? res.label
+                          : (cand.originName.isEmpty
+                              ? cand.name
+                              : cand.originName));
+
                   return InkWell(
                     borderRadius: BorderRadius.circular(12),
                     onTap: () {
                       setState(() {
                         _coverCtrl.text = cand.coverUrl;
-                        if (_authorCtrl.text.trim().isEmpty &&
-                            cand.author.isNotEmpty) {
-                          _authorCtrl.text = cand.author;
-                        }
-                        if (_introCtrl.text.trim().isEmpty &&
-                            cand.intro.isNotEmpty) {
-                          _introCtrl.text = cand.intro;
+                        if (!isOriginal) {
+                          if (_authorCtrl.text.trim().isEmpty &&
+                              cand.author.isNotEmpty) {
+                            _authorCtrl.text = cand.author;
+                          }
+                          if (_introCtrl.text.trim().isEmpty &&
+                              cand.intro.isNotEmpty) {
+                            _introCtrl.text = cand.intro;
+                          }
                         }
                       });
                     },
                     child: Container(
-                      width: 88,
+                      width: 92,
                       padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(12),
@@ -398,23 +488,19 @@ class _EditBookInfoPageState extends State<EditBookInfoPage> {
                                   widget.appState.resolveCover(cand.coverUrl),
                               title: cand.name,
                               author: cand.author,
-                              width: 78,
-                              height: 104,
+                              width: 82,
+                              height: 108,
                               borderRadius: 8,
                             ),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            res != null
-                                ? res.label
-                                : (cand.originName.isEmpty
-                                    ? cand.name
-                                    : cand.originName),
+                            label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 10,
-                              fontWeight: res != null
+                              fontWeight: (isOriginal || res != null)
                                   ? FontWeight.w600
                                   : FontWeight.normal,
                               color: selected

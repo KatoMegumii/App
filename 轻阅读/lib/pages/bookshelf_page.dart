@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../models/models.dart';
+import '../services/book_upload_helper.dart';
 import '../services/offline_cache_service.dart';
 import '../state/app_state.dart';
 import '../theme/studio_theme.dart';
@@ -297,74 +298,18 @@ class _BookshelfPageState extends State<BookshelfPage> {
   }
 
   Future<void> _uploadLocalBook() async {
-    final s = widget.appState.server;
-    if (!s.isValid) return;
-
-    try {
-      final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['txt', 'epub'],
-        withData: true,
-      );
-      if (result == null || result.files.isEmpty) return;
-      final file = result.files.first;
-      final bytes = file.bytes ??
-          (file.path != null ? await File(file.path!).readAsBytes() : null);
-      if (bytes == null) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('无法读取文件内容')),
-          );
-        }
-        return;
-      }
-
-      setState(() => _uploadingBook = true);
-      final data = await widget.appState.api.uploadLocalBook(
-        baseUrl: s.baseUrl,
-        accessToken: s.accessToken,
-        fileName: file.name,
-        bytes: bytes,
-      );
-      await widget.appState.refreshAll();
-
-      final chaptersCount =
-          (data['chapters'] is List) ? (data['chapters'] as List).length : 0;
-      BookItem? uploadedBook;
-      if (data['books'] is Map<String, dynamic>) {
-        final rawBook = BookItem.fromJson(data['books'] as Map<String, dynamic>);
-        uploadedBook = widget.appState.bookshelf.firstWhere(
-          (b) => b.bookUrl == rawBook.bookUrl,
-          orElse: () => rawBook,
-        );
-      }
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            chaptersCount > 0
-                ? '上传成功！NAS 后端已自动分章（共 $chaptersCount 章）'
-                : '上传成功！已添加到书架',
-          ),
-        ),
-      );
-      if (uploadedBook != null) {
-        _openEditInfo(uploadedBook);
-      }
-    } catch (e) {
-      if (mounted) {
-        final msg = e.toString().contains('NOT_ALLOW') ||
-                e.toString().contains('不允许')
-            ? '上传失败：请在 NAS 后端管理后台给当前账号开启「允许上传本地书籍」权限'
-            : '上传失败: $e';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(msg)),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _uploadingBook = false);
-    }
+    await BookUploadHelper.pickAndUploadToNas(
+      context: context,
+      appState: widget.appState,
+      targetDir: '',
+      addToShelf: true,
+      onUploadStarted: () {
+        if (mounted) setState(() => _uploadingBook = true);
+      },
+      onUploadFinished: () {
+        if (mounted) setState(() => _uploadingBook = false);
+      },
+    );
   }
 
   void _showGroupManager() {
@@ -965,7 +910,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
               },
             ),
           IconButton(
-            tooltip: '上传本地书籍 (.epub / .txt / .cbz)',
+            tooltip: '上传书籍/漫画到 NAS (.epub / .txt / .cbz / .zip)',
             icon: _uploadingBook
                 ? const SizedBox(
                     width: 18,

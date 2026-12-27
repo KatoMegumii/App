@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../models/models.dart';
+import '../services/book_upload_helper.dart';
 import '../state/app_state.dart';
 import '../theme/studio_theme.dart';
 import '../widgets/book_cover.dart';
@@ -352,43 +352,19 @@ class _NasWarehousePageState extends State<NasWarehousePage> {
   }
 
   Future<void> _uploadFiles() async {
-    final picked = await FilePicker.platform.pickFiles(
-      allowMultiple: true,
-      type: FileType.custom,
-      allowedExtensions: const ['epub', 'txt', 'cbz', 'zip'],
+    final outcome = await BookUploadHelper.pickAndUploadToNas(
+      context: context,
+      appState: widget.appState,
+      targetDir: _currentPath,
+      addToShelf: true,
+      onUploadStarted: () {
+        if (mounted) setState(() => _uploading = true);
+      },
+      onUploadFinished: () {
+        if (mounted) setState(() => _uploading = false);
+      },
     );
-    if (picked == null || picked.files.isEmpty) return;
-    setState(() => _uploading = true);
-    var okCount = 0;
-    for (final f in picked.files) {
-      final p = f.path;
-      if (p == null || p.isEmpty) continue;
-      try {
-        await widget.appState.api.uploadToNasLibrary(
-          baseUrl: widget.appState.server.baseUrl,
-          accessToken: widget.appState.server.accessToken,
-          targetDir: _currentPath,
-          filePath: p,
-          fileName: f.name,
-          addToShelf: false,
-        );
-        okCount++;
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('上传 ${f.name} 失败：$e')),
-          );
-        }
-      }
-    }
-    if (!mounted) return;
-    setState(() => _uploading = false);
-    if (okCount > 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已上传 $okCount 个文件到 NAS 仓库')),
-      );
-      unawaited(widget.appState.refreshAll());
-      unawaited(widget.appState.refreshNasWarehouseRecursive());
+    if (outcome != null && outcome.successCount > 0 && mounted) {
       await _loadPath(_currentPath);
     }
   }

@@ -732,13 +732,23 @@ class ReadApiService {
     }
     if (normalizeBookExtension) {
       final lower = name.toLowerCase();
-      if (lower.endsWith('.txt')) {
-        name = '${name.substring(0, name.length - 4)}.txt';
-      } else if (lower.endsWith('.epub')) {
-        name = '${name.substring(0, name.length - 5)}.epub';
+      for (final ext in const ['.txt', '.epub', '.cbz', '.zip']) {
+        if (lower.endsWith(ext)) {
+          name = '${name.substring(0, name.length - ext.length)}$ext';
+          break;
+        }
       }
     }
     return name;
+  }
+
+  String _guessBookContentType(String fileName) {
+    final lower = fileName.toLowerCase();
+    if (lower.endsWith('.txt')) return 'text/plain; charset=utf-8';
+    if (lower.endsWith('.epub')) return 'application/epub+zip';
+    if (lower.endsWith('.cbz')) return 'application/vnd.comicbook+zip';
+    if (lower.endsWith('.zip')) return 'application/zip';
+    return 'application/octet-stream';
   }
 
   Future<dynamic> _postMultipartFile({
@@ -747,10 +757,12 @@ class ReadApiService {
     required Map<String, String> query,
     required String fieldName,
     required String fileName,
-    required List<int> bytes,
+    List<int>? bytes,
+    File? file,
     String contentType = 'application/octet-stream',
     Duration timeout = const Duration(seconds: 90),
   }) async {
+    assert(bytes != null || file != null, 'Either bytes or file must be set');
     final uri = _buildUri(baseUrl, path, query);
     final rand = Random();
     final boundary =
@@ -767,7 +779,8 @@ class ReadApiService {
       '\r\n',
     );
     final partFooter = utf8.encode('\r\n--$boundary--\r\n');
-    final totalLength = partHeader.length + bytes.length + partFooter.length;
+    final bodyLength = bytes != null ? bytes.length : await file!.length();
+    final totalLength = partHeader.length + bodyLength + partFooter.length;
 
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 25);
@@ -782,14 +795,26 @@ class ReadApiService {
       request.contentLength = totalLength;
       request.add(partHeader);
 
-      const chunkSize = 64 * 1024;
-      for (var offset = 0; offset < bytes.length; offset += chunkSize) {
-        final end = (offset + chunkSize < bytes.length)
-            ? offset + chunkSize
-            : bytes.length;
-        request.add(bytes.sublist(offset, end));
-        if (offset % (512 * 1024) == 0) {
-          await request.flush().timeout(timeout);
+      if (bytes != null) {
+        const chunkSize = 64 * 1024;
+        for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+          final end = (offset + chunkSize < bytes.length)
+              ? offset + chunkSize
+              : bytes.length;
+          request.add(bytes.sublist(offset, end));
+          if (offset % (512 * 1024) == 0) {
+            await request.flush().timeout(timeout);
+          }
+        }
+      } else {
+        var buffered = 0;
+        await for (final chunk in file!.openRead()) {
+          request.add(chunk);
+          buffered += chunk.length;
+          if (buffered >= 512 * 1024) {
+            await request.flush().timeout(timeout);
+            buffered = 0;
+          }
         }
       }
       request.add(partFooter);
@@ -1260,22 +1285,44 @@ class ReadApiService {
     required String baseUrl,
     required String accessToken,
     required String targetDir,
-    required String filePath,
+    String? filePath,
+    List<int>? bytes,
     required String fileName,
     bool addToShelf = true,
   }) async {
-    final uri = _buildUri(baseUrl, '/library/upload', {
+    final safeName = _sanitizeUploadFileName(
+      fileName,
+      normalizeBookExtension: true,
+    );
+    final query = <String, String>{
       'accessToken': accessToken,
-      'path': targetDir,
       'addToShelf': addToShelf ? '1' : '0',
-    });
-    final req = http.MultipartRequest('POST', uri);
-    req.files.add(await http.MultipartFile.fromPath('file', filePath, filename: fileName));
-    final streamed = await _client.send(req).timeout(const Duration(minutes: 5));
-    final res = await http.Response.fromStream(streamed);
-    final env = _parseEnvelope(res);
-    if (env['data'] is Map) {
-      return Map<String, dynamic>.from(env['data'] as Map);
+    };
+    final cleanDir = targetDir.trim().replaceAll('\\', '/');
+    if (cleanDir.isNotEmpty) {
+      query['path'] = cleanDir;
+    }
+
+    final file = (filePath != null && filePath.isNotEmpty)
+        ? File(filePath)
+        : null;
+    if (file == null && bytes == null) {
+      throw ApiException('无法读取待上传文件');
+    }
+
+    final data = await _postMultipartFile(
+      baseUrl: baseUrl,
+      path: '/library/upload',
+      query: query,
+      fieldName: 'file',
+      fileName: safeName,
+      file: file,
+      bytes: file == null ? bytes : null,
+      contentType: _guessBookContentType(safeName),
+      timeout: const Duration(minutes: 5),
+    );
+    if (data is Map) {
+      return Map<String, dynamic>.from(data);
     }
     return {};
   }
