@@ -7,7 +7,7 @@
 ## 1. 构建与发布流
 
 * **Android APK & iOS 未签名 IPA**：推送 `轻阅读/**` 到 `main` 自动触发 `.github/workflows/build-qingread.yml`（**Android 仅构建 `arm64-v8a` 单架构包** `--target-platform android-arm64`；已自动排除 Windows 专用文件 `windows_title_bar.dart`、`win_window_service.dart` 及 `*.md`、`tools/**`；若仅修单端，提交信息加 `[win-only]` / `[android-only]` / `[ios-only]` 或推 `android-*` / `ios-*` 标签即可跳过无关端构建）。
-* **Windows 纯净便携绿色包**：在 `.github/workflows/build-qingread-windows.yml` 中，通过推送 `win-*` 标签（如 `win-v3.0.0`）或手动 `workflow_dispatch` 触发，自动用 Pillow 生成多分辨率 `app_icon.ico`、规范化 `Runner.rc` 版本元数据、注入隐藏标题栏补丁并补齐 MSVC 运行库，直接输出绿色文件夹包 `qingread-windows-portable/`（**严禁改为未签名自定义单文件自解压 `.exe`**，见根目录 `AGENT_GUIDE.md`）。
+* **Windows 单文件便携 EXE**：在 `.github/workflows/build-qingread-windows.yml` 中，通过推送 `win-*` 标签（如 `win-v3.0.0`）或手动 `workflow_dispatch` 触发，自动用 Pillow 生成多分辨率 `app_icon.ico` 并注入隐藏标题栏补丁。
 * **本地避坑点（已在 CI 中固化）**：
   1. 源码位于中文目录 `轻阅读/`，编译前统一复制到纯 ASCII 路径（`/tmp/qingread_build` / `C:\qingread_build`）。
   2. `flutter create --platforms=android,ios --org com.katomegumii --project-name qingread .` 动态生成脚手架并删除 `test/`。
