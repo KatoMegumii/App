@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-windows:
-    name: Build Windows Single-File Portable EXE
+    name: Build Windows Clean Portable Bundle
     runs-on: windows-latest
 
     steps:
@@ -44,6 +44,17 @@ jobs:
           $content = $content.Replace('L"qingread"', 'L"\u8F7B\u9605\u8BFB"')
           Set-Content -Path $mainCpp -Value $content -Encoding UTF8
 
+          # Polish native Runner.rc version metadata so qingread.exe carries clean app identity
+          $runnerRc = "windows\runner\Runner.rc"
+          if (Test-Path $runnerRc) {
+            $rc = Get-Content -Path $runnerRc -Raw -Encoding UTF8
+            $rc = $rc.Replace('VALUE "CompanyName", "com.katomegumii"', 'VALUE "CompanyName", "KatoMegumii"')
+            $rc = $rc.Replace('VALUE "FileDescription", "qingread"', 'VALUE "FileDescription", "QingRead Desktop"')
+            $rc = $rc.Replace('VALUE "ProductName", "qingread"', 'VALUE "ProductName", "QingRead"')
+            $rc = $rc.Replace('VALUE "LegalCopyright", "Copyright (C) 2026 com.katomegumii. All rights reserved."', 'VALUE "LegalCopyright", "Copyright (C) KatoMegumii. All rights reserved."')
+            Set-Content -Path $runnerRc -Value $rc -Encoding UTF8
+          }
+
           # Patch FlutterWindow to support hiding native title bar in reader page
           python "$env:GITHUB_WORKSPACE\.github\scripts\patch_windows_runner.py" "$buildDir"
 
@@ -56,7 +67,7 @@ jobs:
           flutter analyze --no-fatal-infos
           flutter build windows --release
 
-      - name: Package Single-File Portable EXE (Clean PE Overlay + LZMS)
+      - name: Prepare Clean Portable Bundle (No SFX Dropper)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -69,11 +80,12 @@ jobs:
             throw "qingread.exe not found in $releaseDir"
           }
 
-          $packDir = "C:\qingread_portable"
-          if (Test-Path $packDir) { Remove-Item -Recurse -Force $packDir }
-          New-Item -ItemType Directory -Force -Path $packDir | Out-Null
+          $bundleDir = "$env:GITHUB_WORKSPACE\qingread-windows-portable"
+          if (Test-Path $bundleDir) { Remove-Item -Recurse -Force $bundleDir }
+          New-Item -ItemType Directory -Force -Path $bundleDir | Out-Null
+          Copy-Item -Path "$releaseDir\*" -Destination $bundleDir -Recurse -Force
 
-          # Bundle MSVC runtime DLLs so the portable EXE runs even on fresh Windows PCs
+          # Bundle MSVC runtime DLLs so the portable folder runs on fresh Windows PCs
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vsPath = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (-not $vsPath) {
@@ -92,7 +104,7 @@ jobs:
                 foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
                   $srcDll = Join-Path $crtDir $dll
                   if (Test-Path $srcDll) {
-                    Copy-Item -Path $srcDll -Destination $releaseDir -Force
+                    Copy-Item -Path $srcDll -Destination $bundleDir -Force
                   }
                 }
                 break
@@ -100,186 +112,20 @@ jobs:
             }
           }
 
-          # Pack Release directory and compress via Windows native Cabinet.dll LZMS API
-          $blobPath = "$packDir\payload.lzms"
-          $metaPath = "$packDir\payload_meta.txt"
-          $packScript = @'
-          import ctypes, hashlib, os, struct, sys
-
-          release_dir, blob_path, meta_path = sys.argv[1], sys.argv[2], sys.argv[3]
-          files = []
-          for dp, _, fns in os.walk(release_dir):
-              for fn in sorted(fns):
-                  full = os.path.join(dp, fn)
-                  rel = os.path.relpath(full, release_dir).replace("\\", "/")
-                  files.append((rel, full))
-          files.sort(key=lambda x: x[0])
-
-          parts = [struct.pack("<I", len(files))]
-          for rel, full in files:
-              rel_b = rel.encode("utf-8")
-              with open(full, "rb") as f:
-                  data = f.read()
-              parts.append(struct.pack("<I", len(rel_b)))
-              parts.append(rel_b)
-              parts.append(struct.pack("<Q", len(data)))
-              parts.append(data)
-          raw = b"".join(parts)
-
-          cabinet = ctypes.WinDLL("cabinet", use_last_error=True)
-          cabinet.CreateCompressor.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
-          cabinet.CreateCompressor.restype = ctypes.c_int
-          cabinet.Compress.argtypes = [
-              ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
-              ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t),
-          ]
-          cabinet.Compress.restype = ctypes.c_int
-          cabinet.CloseCompressor.argtypes = [ctypes.c_void_p]
-          cabinet.CloseCompressor.restype = ctypes.c_int
-
-          COMPRESS_ALGORITHM_LZMS = 5
-          handle = ctypes.c_void_p()
-          if not cabinet.CreateCompressor(COMPRESS_ALGORITHM_LZMS, None, ctypes.byref(handle)):
-              raise OSError(f"CreateCompressor failed: {ctypes.get_last_error()}")
-          try:
-              raw_buf = ctypes.create_string_buffer(raw, len(raw))
-              comp_size = ctypes.c_size_t(0)
-              cabinet.Compress(handle, raw_buf, len(raw), None, 0, ctypes.byref(comp_size))
-              if comp_size.value == 0:
-                  raise OSError(f"Compress size probe failed: {ctypes.get_last_error()}")
-              out_buf = ctypes.create_string_buffer(comp_size.value)
-              actual_size = ctypes.c_size_t(0)
-              if not cabinet.Compress(handle, raw_buf, len(raw), out_buf, comp_size.value, ctypes.byref(actual_size)):
-                  raise OSError(f"Compress failed: {ctypes.get_last_error()}")
-              compressed = out_buf.raw[:actual_size.value]
-          finally:
-              cabinet.CloseCompressor(handle)
-
-          with open(blob_path, "wb") as f:
-              f.write(compressed)
-
-          digest = hashlib.sha256(compressed).hexdigest()[:12]
-          with open(meta_path, "w", encoding="ascii") as f:
-              f.write(f"{digest}\n{len(compressed)}\n{len(raw)}\n")
-          print(f"Packed {len(files)} files: raw={len(raw)} bytes, lzms={len(compressed)} bytes, hash={digest}")
-          '@
-          Set-Content -Path "$packDir\pack.py" -Value $packScript -Encoding UTF8
-          python "$packDir\pack.py" "$releaseDir" "$blobPath" "$metaPath"
-          if ($LASTEXITCODE -ne 0) { throw "Failed to pack LZMS bundle" }
-
-          $metaLines = Get-Content -Path $metaPath
-          $hash = $metaLines[0].Trim()
-          $compSize = [uint64]$metaLines[1].Trim()
-          $rawSize = [uint64]$metaLines[2].Trim()
-
-          Copy-Item -Path "$buildDir\windows\runner\resources\app_icon.ico" -Destination "$packDir\app_icon.ico" -Force
-          Copy-Item -Path ".github\scripts\portable_launcher.cpp" -Destination "$packDir\portable_launcher.cpp" -Force
-
-          Set-Content -Path "$packDir\build_hash.h" -Value "#pragma once`r`n#define BUILD_HASH L`"$hash`"" -Encoding ASCII
-
-          $manifest = @'
-          <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-            <assemblyIdentity version="3.0.0.0" processorArchitecture="amd64" name="KatoMegumii.QingRead.Portable" type="win32"/>
-            <description>QingRead Desktop Portable Edition</description>
-            <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
-              <security>
-                <requestedPrivileges>
-                  <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
-                </requestedPrivileges>
-              </security>
-            </trustInfo>
-            <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
-              <application>
-                <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
-                <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/>
-              </application>
-            </compatibility>
-          </assembly>
-          '@
-          Set-Content -Path "$packDir\portable_launcher.manifest" -Value $manifest -Encoding UTF8
-
-          $rcContent = @'
-          #pragma code_page(65001)
-          #include <winver.h>
-
-          101 ICON "app_icon.ico"
-          1 24 "portable_launcher.manifest"
-
-          VS_VERSION_INFO VERSIONINFO
-           FILEVERSION 3,0,0,4
-           PRODUCTVERSION 3,0,0,4
-           FILEFLAGSMASK 0x3fL
-           FILEFLAGS 0x0L
-           FILEOS VOS_NT_WINDOWS32
-           FILETYPE VFT_APP
-           FILESUBTYPE 0x0L
-          BEGIN
-              BLOCK "StringFileInfo"
-              BEGIN
-                  BLOCK "080404b0"
-                  BEGIN
-                      VALUE "CompanyName", "KatoMegumii"
-                      VALUE "FileDescription", "轻阅读 Windows 便携版"
-                      VALUE "FileVersion", "3.0.0.4"
-                      VALUE "InternalName", "QingRead"
-                      VALUE "LegalCopyright", "Copyright (C) KatoMegumii"
-                      VALUE "OriginalFilename", "QingRead-Windows-Portable.exe"
-                      VALUE "ProductName", "轻阅读"
-                      VALUE "ProductVersion", "3.0.0.4"
-                  END
-              END
-              BLOCK "VarFileInfo"
-              BEGIN
-                  VALUE "Translation", 0x0804, 1200
-              END
-          END
-          '@
-          Set-Content -Path "$packDir\portable_launcher.rc" -Value $rcContent -Encoding UTF8
-
-          $outExe = "$env:GITHUB_WORKSPACE\QingRead-Windows-Portable.exe"
-          $cmdScript = @"
-          @echo off
-          call "$vsPath\Common7\Tools\VsDevCmd.bat" -arch=amd64 -no_logo
-          if errorlevel 1 exit /b 1
-          cd /d "$packDir"
-          rc.exe /nologo /c65001 /fo portable_launcher.res portable_launcher.rc
-          if errorlevel 1 exit /b 1
-          cl.exe /nologo /O2 /MT /std:c++17 /EHsc /DUNICODE /D_UNICODE portable_launcher.cpp portable_launcher.res /Fe:"$outExe" /link /SUBSYSTEM:WINDOWS /MANIFEST:NO cabinet.lib user32.lib shell32.lib
-          if errorlevel 1 exit /b 1
+          $readme = @"
+          轻阅读 Windows 便携绿色版
+          ==========================
+          1. 解压后直接双击 qingread.exe 即可运行（无需安装，已内置运行库）。
+          2. 建议右键 qingread.exe -> 发送到 -> 桌面快捷方式，方便日常打开。
+          3. 后续升级时直接覆盖解压到此文件夹即可，登录状态、窗口位置与阅读偏好均会自动保留。
           "@
-          Set-Content -Path "$packDir\build_launcher.cmd" -Value $cmdScript -Encoding ASCII
-          cmd.exe /c "$packDir\build_launcher.cmd"
-          if ($LASTEXITCODE -ne 0) { throw "Failed to compile portable launcher" }
+          Set-Content -Path "$bundleDir\使用说明.txt" -Value $readme -Encoding UTF8
 
-          # Append compressed bundle + 32-byte overlay footer cleanly outside PE sections
-          $appendScript = @'
-          import struct, sys
-          exe_path, blob_path, comp_size, raw_size = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-          with open(blob_path, "rb") as bf:
-              blob = bf.read()
-          assert len(blob) == comp_size
-          footer = b"QRPKG001" + struct.pack("<QQQ", comp_size, raw_size, 0)
-          assert len(footer) == 32
-          with open(exe_path, "ab") as ef:
-              ef.write(blob)
-              ef.write(footer)
-          with open(exe_path, "rb") as vf:
-              vf.seek(-32, 2)
-              magic, c_sz, r_sz, flags = struct.unpack("<8sQQQ", vf.read(32))
-              assert magic == b"QRPKG001" and c_sz == comp_size and r_sz == raw_size
-          print("Overlay verified OK")
-          '@
-          Set-Content -Path "$packDir\append_overlay.py" -Value $appendScript -Encoding UTF8
-          python "$packDir\append_overlay.py" "$outExe" "$blobPath" "$compSize" "$rawSize"
-          if ($LASTEXITCODE -ne 0) { throw "Failed to append overlay" }
+          Get-ChildItem -Path $bundleDir | Format-Table Name, Length -AutoSize
 
-          $sizeMB = [math]::Round((Get-Item $outExe).Length / 1MB, 2)
-          Write-Host "Built single-file portable EXE: $outExe ($sizeMB MB)"
-
-      - name: Upload Windows Single-File Portable EXE
+      - name: Upload Windows Portable Bundle
         uses: actions/upload-artifact@v4
         with:
           name: qingread-windows-portable
-          path: QingRead-Windows-Portable.exe
+          path: qingread-windows-portable/
           retention-days: 14
