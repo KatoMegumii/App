@@ -154,6 +154,7 @@ class ZlibSession {
   final bool? isPremium;
   final int? downloadsToday;
   final int? downloadsLimit;
+  final List<String> personalDomains;
 
   const ZlibSession({
     required this.remixUserId,
@@ -164,6 +165,7 @@ class ZlibSession {
     this.isPremium,
     this.downloadsToday,
     this.downloadsLimit,
+    this.personalDomains = const [],
   });
 
   bool get isValid =>
@@ -205,6 +207,7 @@ class ZlibSession {
     bool? isPremium,
     int? downloadsToday,
     int? downloadsLimit,
+    List<String>? personalDomains,
   }) {
     return ZlibSession(
       remixUserId: remixUserId ?? this.remixUserId,
@@ -215,10 +218,19 @@ class ZlibSession {
       isPremium: isPremium ?? this.isPremium,
       downloadsToday: downloadsToday ?? this.downloadsToday,
       downloadsLimit: downloadsLimit ?? this.downloadsLimit,
+      personalDomains: personalDomains ?? this.personalDomains,
     );
   }
 
   factory ZlibSession.fromJson(Map<String, dynamic> json) {
+    final rawPersonal = json['personalDomains'];
+    final personal = rawPersonal is List
+        ? rawPersonal
+            .map((e) => e.toString().trim().toLowerCase())
+            .where((e) => e.isNotEmpty)
+            .toSet()
+            .toList()
+        : const <String>[];
     return ZlibSession(
       remixUserId: (json['remixUserId'] ?? '').toString(),
       remixUserKey: (json['remixUserKey'] ?? '').toString(),
@@ -228,6 +240,7 @@ class ZlibSession {
       isPremium: json['isPremium'] is bool ? json['isPremium'] as bool : null,
       downloadsToday: (json['downloadsToday'] as num?)?.toInt(),
       downloadsLimit: (json['downloadsLimit'] as num?)?.toInt(),
+      personalDomains: personal,
     );
   }
 
@@ -240,6 +253,7 @@ class ZlibSession {
         if (isPremium != null) 'isPremium': isPremium,
         if (downloadsToday != null) 'downloadsToday': downloadsToday,
         if (downloadsLimit != null) 'downloadsLimit': downloadsLimit,
+        if (personalDomains.isNotEmpty) 'personalDomains': personalDomains,
       };
 }
 
@@ -480,6 +494,7 @@ class ZlibDomainCheck {
   final String detail;
   final String? respondingHost;
   final int? latencyMs;
+  final List<String> discoveredHosts;
   final DateTime checkedAt;
 
   const ZlibDomainCheck({
@@ -488,6 +503,7 @@ class ZlibDomainCheck {
     this.detail = '',
     this.respondingHost,
     this.latencyMs,
+    this.discoveredHosts = const [],
     required this.checkedAt,
   });
 

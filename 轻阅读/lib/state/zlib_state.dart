@@ -66,10 +66,16 @@ class ZlibState extends ChangeNotifier {
   static const _kActiveHostKey = 'zlib_active_host_v1';
   static const _kAutoSwitchKey = 'zlib_auto_switch_v1';
   static const _kCustomHostsKey = 'zlib_custom_hosts_v1';
+  static const _kSubscribedHostsKey = 'zlib_subscribed_hosts_v1';
+  static const _kMirrorSubUrlKey = 'zlib_mirror_sub_url_v1';
+  static const _kDiscoveredHostsKey = 'zlib_discovered_hosts_v1';
   static const _kAccountsKey = 'zlib_accounts_v1';
   static const _kActiveAccountIdKey = 'zlib_active_account_id_v1';
   static const _kSearchHistoryKey = 'zlib_search_history_v1';
   static const _kNasFolderKey = 'zlib_nas_folder_v1';
+
+  static const String defaultMirrorSubscriptionUrl =
+      'https://raw.githubusercontent.com/KatoMegumii/App/main/zlib-mirrors.json';
 
   final ZlibApiService api = ZlibApiService();
   AppState? _appState;
@@ -78,6 +84,10 @@ class ZlibState extends ChangeNotifier {
   String activeHost = ZlibDomainPolicy.defaultProbeHosts.first;
   bool autoSwitchMirror = true;
   List<String> customHosts = [];
+  List<String> subscribedHosts = [];
+  String mirrorSubscriptionUrl = defaultMirrorSubscriptionUrl;
+  List<String> discoveredHosts = [];
+  bool syncingSubscription = false;
   String nasTargetFolder = 'Z-Library';
 
   List<ZlibSession> accounts = [];
@@ -104,7 +114,16 @@ class ZlibState extends ChangeNotifier {
     _appState = appState;
   }
 
-  Set<String> get customHostSet => customHosts.toSet();
+  List<String> get personalHosts =>
+      currentSession?.personalDomains ?? const [];
+
+  /// Trusted non-built-in hosts allowed to receive credentials:
+  /// account personalDomains + user-added customHosts + user-synced subscribedHosts.
+  Set<String> get customHostSet => {
+        ...personalHosts,
+        ...customHosts,
+        ...subscribedHosts,
+      };
 
   ZlibSession? get currentSession {
     if (accounts.isEmpty) return null;
@@ -118,37 +137,68 @@ class ZlibState extends ChangeNotifier {
 
   bool get isLoggedIn => currentSession?.isValid == true;
 
+  bool get isActiveHostPersonal => personalHosts.contains(activeHost);
+
   ZlibDomainCheck? get activeHostCheck => domainChecks[activeHost];
 
   int get activeDownloadCount => downloads.where((d) => d.isActive).length;
 
-  List<String> get allCatalogHosts => [
-        ...customHosts,
-        ...ZlibDomainPolicy.defaultProbeHosts,
-        ...ZlibDomainPolicy.communityMirrorHosts,
-      ];
+  /// Ordered by reliability priority:
+  /// 1. Account personal domains (most stable)
+  /// 2. User custom mirrors
+  /// 3. Remote subscribed mirrors
+  /// 4. Built-in official mirrors
+  /// 5. Built-in community mirrors
+  List<String> get allCatalogHosts {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final h in [
+      ...personalHosts,
+      ...customHosts,
+      ...subscribedHosts,
+      ...ZlibDomainPolicy.defaultProbeHosts,
+      ...ZlibDomainPolicy.communityMirrorHosts,
+    ]) {
+      if (seen.add(h)) out.add(h);
+    }
+    return out;
+  }
 
   Future<void> init() async {
     if (initialized) return;
     final prefs = await SharedPreferences.getInstance();
-    final savedHost = ZlibDomainPolicy.normalizeHostInput(
-      prefs.getString(_kActiveHostKey),
-    );
     customHosts = (prefs.getStringList(_kCustomHostsKey) ?? [])
         .map(ZlibDomainPolicy.normalizeHostInput)
         .whereType<String>()
         .toSet()
         .toList();
-    if (savedHost != null &&
-        ZlibDomainPolicy.isAllowed(savedHost, customHosts: customHostSet)) {
-      activeHost = savedHost;
+    subscribedHosts = (prefs.getStringList(_kSubscribedHostsKey) ?? [])
+        .map(ZlibDomainPolicy.normalizeHostInput)
+        .whereType<String>()
+        .toSet()
+        .toList();
+    final savedSubUrl = prefs.getString(_kMirrorSubUrlKey);
+    if (savedSubUrl != null) {
+      mirrorSubscriptionUrl = savedSubUrl.trim();
     }
+    discoveredHosts = (prefs.getStringList(_kDiscoveredHostsKey) ?? [])
+        .map(ZlibDomainPolicy.normalizeHostInput)
+        .whereType<String>()
+        .toSet()
+        .toList();
     autoSwitchMirror = prefs.getBool(_kAutoSwitchKey) ?? true;
     accounts = decodeZlibSessionsJson(prefs.getString(_kAccountsKey));
     activeAccountId = prefs.getString(_kActiveAccountIdKey);
     if (accounts.isNotEmpty &&
         !accounts.any((a) => a.remixUserId == activeAccountId)) {
       activeAccountId = accounts.first.remixUserId;
+    }
+    final savedHost = ZlibDomainPolicy.normalizeHostInput(
+      prefs.getString(_kActiveHostKey),
+    );
+    if (savedHost != null &&
+        ZlibDomainPolicy.isAllowed(savedHost, customHosts: customHostSet)) {
+      activeHost = savedHost;
     }
     searchHistory = prefs.getStringList(_kSearchHistoryKey) ?? [];
     final folder = (prefs.getString(_kNasFolderKey) ?? '').trim();
@@ -165,6 +215,9 @@ class ZlibState extends ChangeNotifier {
     await prefs.setString(_kActiveHostKey, activeHost);
     await prefs.setBool(_kAutoSwitchKey, autoSwitchMirror);
     await prefs.setStringList(_kCustomHostsKey, customHosts);
+    await prefs.setStringList(_kSubscribedHostsKey, subscribedHosts);
+    await prefs.setString(_kMirrorSubUrlKey, mirrorSubscriptionUrl);
+    await prefs.setStringList(_kDiscoveredHostsKey, discoveredHosts);
     await prefs.setString(_kAccountsKey, encodeZlibSessionsJson(accounts));
     if (activeAccountId != null) {
       await prefs.setString(_kActiveAccountIdKey, activeAccountId!);
@@ -173,6 +226,26 @@ class ZlibState extends ChangeNotifier {
     }
     await prefs.setStringList(_kSearchHistoryKey, searchHistory);
     await prefs.setString(_kNasFolderKey, nasTargetFolder);
+  }
+
+  void _recordCheck(ZlibDomainCheck check) {
+    domainChecks[check.host] = check;
+    if (check.discoveredHosts.isNotEmpty) {
+      var changed = false;
+      final existingTrusted = allCatalogHosts.toSet();
+      for (final raw in check.discoveredHosts) {
+        final norm = ZlibDomainPolicy.normalizeHostInput(raw);
+        if (norm != null &&
+            !existingTrusted.contains(norm) &&
+            !discoveredHosts.contains(norm)) {
+          discoveredHosts = [norm, ...discoveredHosts].take(30).toList();
+          changed = true;
+        }
+      }
+      if (changed) {
+        unawaited(_persist());
+      }
+    }
   }
 
   // ------------------------------------------------------------------ Mirror Management
@@ -204,7 +277,7 @@ class ZlibState extends ChangeNotifier {
         customHosts: customHostSet,
         timeout: const Duration(seconds: 6),
       );
-      domainChecks[activeHost] = currentCheck;
+      _recordCheck(currentCheck);
       if (currentCheck.isHealthy) {
         notifyListeners();
         return;
@@ -214,21 +287,37 @@ class ZlibState extends ChangeNotifier {
         return;
       }
 
-      // Active host failed: race top official & community mirrors for first healthy host.
-      final candidates = [
-        ...customHosts,
-        ...ZlibDomainPolicy.defaultProbeHosts,
-        ...ZlibDomainPolicy.communityMirrorHosts,
-      ].where((h) => h != activeHost).toList();
+      // Active host failed: race personal, custom, subscribed, official & community mirrors.
+      final candidates =
+          allCatalogHosts.where((h) => h != activeHost).toList();
 
-      final winner = await api.probeFirstHealthy(
+      var winner = await api.probeFirstHealthy(
         candidates,
         customHosts: customHostSet,
         concurrency: 10,
-        onEach: (check) {
-          domainChecks[check.host] = check;
-        },
+        onEach: _recordCheck,
       );
+
+      // Last-resort lifeline: if all local mirrors failed and subscription URL is set,
+      // sync remote mirror list and probe the newly fetched mirrors.
+      if (winner == null && mirrorSubscriptionUrl.trim().isNotEmpty) {
+        try {
+          final synced =
+              await api.fetchMirrorSubscription(mirrorSubscriptionUrl);
+          if (synced.isNotEmpty) {
+            subscribedHosts = synced;
+            discoveredHosts.removeWhere((h) => subscribedHosts.contains(h));
+            await _persist();
+            winner = await api.probeFirstHealthy(
+              subscribedHosts,
+              customHosts: customHostSet,
+              concurrency: 8,
+              onEach: _recordCheck,
+            );
+          }
+        } catch (_) {}
+      }
+
       if (winner != null) {
         await selectMirror(winner.host, lockManual: false);
       }
@@ -238,15 +327,101 @@ class ZlibState extends ChangeNotifier {
     }
   }
 
-  Future<ZlibDomainCheck> probeSingleMirror(String host) async {
+  /// Automatically retries [action] on another healthy mirror when [activeHost]
+  /// encounters a network / blocked / 502-504 failure (never retries auth or quota errors).
+  Future<T> runWithMirrorFailover<T>(
+    Future<T> Function(String host) action, {
+    int maxFailovers = 2,
+    void Function(String nextHost)? onSwitchMirror,
+  }) async {
+    final tried = <String>{};
+    var currentHost = activeHost;
+
+    for (var hop = 0; hop <= maxFailovers; hop++) {
+      tried.add(currentHost);
+      try {
+        return await action(currentHost);
+      } on ZlibApiException catch (e) {
+        final retryableMirrorError = e.kind == ZlibErrorKind.network ||
+            e.kind == ZlibErrorKind.domainBlocked ||
+            e.kind == ZlibErrorKind.noDomain ||
+            (e.kind == ZlibErrorKind.server &&
+                (e.httpStatus == 502 ||
+                    e.httpStatus == 503 ||
+                    e.httpStatus == 504));
+
+        if (!retryableMirrorError || !autoSwitchMirror || hop >= maxFailovers) {
+          rethrow;
+        }
+
+        // Mark failed host so we don't immediately re-pick it.
+        domainChecks[currentHost] = ZlibDomainCheck(
+          host: currentHost,
+          status: e.kind == ZlibErrorKind.domainBlocked
+              ? ZlibDomainStatus.diamwall
+              : ZlibDomainStatus.networkError,
+          detail: e.message,
+          checkedAt: DateTime.now(),
+        );
+
+        final nextHost = await _findNextHealthyMirror(exclude: tried);
+        if (nextHost == null) {
+          rethrow;
+        }
+        await selectMirror(nextHost, lockManual: false);
+        onSwitchMirror?.call(nextHost);
+        currentHost = nextHost;
+      }
+    }
+    throw const ZlibApiException('所有尝试的镜像均不可用，请检查网络或在镜像管理中测速切换',
+        kind: ZlibErrorKind.network);
+  }
+
+  Future<String?> _findNextHealthyMirror({required Set<String> exclude}) async {
+    // 1. Prefer already-verified healthy mirrors sorted by latency (personal domains first).
+    final cachedHealthy = allCatalogHosts
+        .where((h) => !exclude.contains(h) && domainChecks[h]?.isHealthy == true)
+        .toList()
+      ..sort((a, b) {
+        final pa = personalHosts.contains(a) ? 0 : 1;
+        final pb = personalHosts.contains(b) ? 0 : 1;
+        if (pa != pb) return pa.compareTo(pb);
+        return (domainChecks[a]?.latencyMs ?? 99999)
+            .compareTo(domainChecks[b]?.latencyMs ?? 99999);
+      });
+    if (cachedHealthy.isNotEmpty) {
+      return cachedHealthy.first;
+    }
+
+    // 2. Otherwise probe remaining catalog mirrors concurrently.
+    final candidates =
+        allCatalogHosts.where((h) => !exclude.contains(h)).toList();
+    if (candidates.isEmpty) return null;
+    final winner = await api.probeFirstHealthy(
+      candidates,
+      customHosts: customHostSet,
+      concurrency: 10,
+      onEach: _recordCheck,
+    );
+    return winner?.host;
+  }
+
+  Future<ZlibDomainCheck> probeSingleMirror(
+    String host, {
+    bool allowUnlisted = false,
+  }) async {
     domainChecks[host] = ZlibDomainCheck(
       host: host,
       status: ZlibDomainStatus.probing,
       checkedAt: DateTime.now(),
     );
     notifyListeners();
-    final res = await api.probeHost(host, customHosts: customHostSet);
-    domainChecks[host] = res;
+    final res = await api.probeHost(
+      host,
+      customHosts: customHostSet,
+      allowUnlisted: allowUnlisted,
+    );
+    _recordCheck(res);
     notifyListeners();
     return res;
   }
@@ -261,12 +436,18 @@ class ZlibState extends ChangeNotifier {
         customHosts: customHostSet,
         concurrency: 10,
         onEach: (check) {
-          domainChecks[check.host] = check;
+          _recordCheck(check);
           notifyListeners();
         },
       );
       final healthy = results.where((c) => c.isHealthy).toList()
-        ..sort((a, b) => (a.latencyMs ?? 99999).compareTo(b.latencyMs ?? 99999));
+        ..sort((a, b) {
+          // Slightly prefer personal domains when latencies are comparable.
+          final pa = personalHosts.contains(a.host) ? 0 : 1;
+          final pb = personalHosts.contains(b.host) ? 0 : 1;
+          if (pa != pb) return pa.compareTo(pb);
+          return (a.latencyMs ?? 99999).compareTo(b.latencyMs ?? 99999);
+        });
       if (healthy.isNotEmpty && switchToFastest) {
         await selectMirror(healthy.first.host, lockManual: false);
         return healthy.first;
@@ -276,6 +457,76 @@ class ZlibState extends ChangeNotifier {
       probingDomains = false;
       notifyListeners();
     }
+  }
+
+  Future<int> syncMirrorSubscription([String? newUrl]) async {
+    final targetUrl = (newUrl ?? mirrorSubscriptionUrl).trim();
+    if (targetUrl.isEmpty) {
+      throw const ZlibApiException('请先填写远程镜像订阅链接');
+    }
+    syncingSubscription = true;
+    notifyListeners();
+    try {
+      final fetched = await api.fetchMirrorSubscription(targetUrl);
+      mirrorSubscriptionUrl = targetUrl;
+      subscribedHosts = fetched;
+      discoveredHosts.removeWhere((h) => subscribedHosts.contains(h));
+      await _persist();
+      notifyListeners();
+
+      // Probe newly synced hosts in background/immediately to pick fastest healthy one.
+      final winner = await api.probeFirstHealthy(
+        subscribedHosts,
+        customHosts: customHostSet,
+        concurrency: 8,
+        onEach: (check) {
+          _recordCheck(check);
+          notifyListeners();
+        },
+      );
+      if (winner != null &&
+          autoSwitchMirror &&
+          domainChecks[activeHost]?.isHealthy != true) {
+        await selectMirror(winner.host, lockManual: false);
+      }
+      return fetched.length;
+    } finally {
+      syncingSubscription = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setMirrorSubscriptionUrl(String url) async {
+    mirrorSubscriptionUrl = url.trim();
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<void> adoptDiscoveredHost(
+    String rawHost, {
+    bool switchNow = true,
+  }) async {
+    final host = ZlibDomainPolicy.normalizeHostInput(rawHost);
+    if (host == null) return;
+    discoveredHosts.remove(host);
+    if (!ZlibDomainPolicy.isBuiltIn(host) &&
+        !ZlibDomainPolicy.isCommunityMirror(host) &&
+        !customHosts.contains(host)) {
+      customHosts = [host, ...customHosts];
+    }
+    await _persist();
+    notifyListeners();
+    if (switchNow) {
+      await selectMirror(host, lockManual: false);
+    } else {
+      unawaited(probeSingleMirror(host));
+    }
+  }
+
+  Future<void> dismissDiscoveredHost(String host) async {
+    discoveredHosts.remove(host);
+    await _persist();
+    notifyListeners();
   }
 
   Future<void> selectMirror(String rawHost, {bool lockManual = false}) async {
@@ -304,6 +555,7 @@ class ZlibState extends ChangeNotifier {
     final err = ZlibDomainPolicy.validateCustomHostError(rawInput);
     if (err != null) return err;
     final host = ZlibDomainPolicy.normalizeHostInput(rawInput)!;
+    discoveredHosts.remove(host);
     if (!customHosts.contains(host)) {
       customHosts = [host, ...customHosts];
       await _persist();
@@ -379,8 +631,29 @@ class ZlibState extends ChangeNotifier {
     _savedIdsLoaded = false;
     await _persist();
     notifyListeners();
+    if (enriched.personalDomains.isNotEmpty) {
+      unawaited(_probeAndPreferPersonalDomains(enriched.personalDomains));
+    }
     unawaited(loadFeed(ZlibRankingTab.recommended, force: true));
     return enriched;
+  }
+
+  Future<void> _probeAndPreferPersonalDomains(List<String> domains) async {
+    if (domains.isEmpty) return;
+    final winner = await api.probeFirstHealthy(
+      domains,
+      customHosts: customHostSet,
+      concurrency: 4,
+      onEach: (check) {
+        _recordCheck(check);
+        notifyListeners();
+      },
+    );
+    if (winner != null &&
+        autoSwitchMirror &&
+        !personalHosts.contains(activeHost)) {
+      await selectMirror(winner.host, lockManual: false);
+    }
   }
 
   Future<void> switchAccount(String userId) async {
@@ -411,17 +684,25 @@ class ZlibState extends ChangeNotifier {
     final session = currentSession;
     if (session == null || !session.isValid) return;
     try {
-      final updated = await api.fetchProfile(
-        session,
-        overrideHost: activeHost,
-        customHosts: customHostSet,
+      final updated = await runWithMirrorFailover(
+        (host) => api.fetchProfile(
+          session,
+          overrideHost: host,
+          customHosts: customHostSet,
+        ),
+        maxFailovers: 1,
       );
       final idx =
           accounts.indexWhere((a) => a.remixUserId == updated.remixUserId);
       if (idx >= 0) {
+        final prevPersonal = accounts[idx].personalDomains;
         accounts[idx] = updated;
         await _persist();
         notifyListeners();
+        if (updated.personalDomains.isNotEmpty &&
+            prevPersonal.isEmpty) {
+          unawaited(_probeAndPreferPersonalDomains(updated.personalDomains));
+        }
       }
     } catch (_) {
       // Non-fatal background refresh.
@@ -432,9 +713,12 @@ class ZlibState extends ChangeNotifier {
 
   Future<void> refreshFilterOptions() async {
     try {
-      filterOptions = await api.searchFilterOptions(
-        host: activeHost,
-        customHosts: customHostSet,
+      filterOptions = await runWithMirrorFailover(
+        (host) => api.searchFilterOptions(
+          host: host,
+          customHosts: customHostSet,
+        ),
+        maxFailovers: 1,
       );
       _filterOptionsLoaded = true;
       notifyListeners();
@@ -474,82 +758,79 @@ class ZlibState extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final List<ZlibBook> items;
-      switch (tab) {
-        case ZlibRankingTab.popular:
-          items = await api.mostPopular(
-            host: activeHost,
-            session: currentSession,
-            customHosts: customHostSet,
-          );
-          break;
-        case ZlibRankingTab.recommended:
-          items = await api.recommended(
-            host: activeHost,
-            session: currentSession!,
-            customHosts: customHostSet,
-          );
-          break;
-        case ZlibRankingTab.chineseEpub:
-          final chip = kZlibChineseCategories[chineseCategoryIndex];
-          const filter = ZlibSearchFilter(
-            languages: {'chinese'},
-            extensions: {'epub'},
-            sort: ZlibSearchSort.popular,
-          );
-          var page = await api.search(
-            host: activeHost,
-            message: chip.query,
-            filter: filter,
-            page: 1,
-            limit: 40,
-            session: currentSession,
-            customHosts: customHostSet,
-          );
-          if (page.books.isEmpty && chip.fallbackQuery != null) {
-            page = await api.search(
-              host: activeHost,
-              message: chip.fallbackQuery!,
+      final items = await runWithMirrorFailover<List<ZlibBook>>((host) async {
+        switch (tab) {
+          case ZlibRankingTab.popular:
+            return api.mostPopular(
+              host: host,
+              session: currentSession,
+              customHosts: customHostSet,
+            );
+          case ZlibRankingTab.recommended:
+            return api.recommended(
+              host: host,
+              session: currentSession!,
+              customHosts: customHostSet,
+            );
+          case ZlibRankingTab.chineseEpub:
+            final chip = kZlibChineseCategories[chineseCategoryIndex];
+            const filter = ZlibSearchFilter(
+              languages: {'chinese'},
+              extensions: {'epub'},
+              sort: ZlibSearchSort.popular,
+            );
+            var page = await api.search(
+              host: host,
+              message: chip.query,
               filter: filter,
               page: 1,
               limit: 40,
               session: currentSession,
               customHosts: customHostSet,
             );
-          }
-          items = page.books;
-          break;
-        case ZlibRankingTab.recent:
-          List<ZlibBook> fetched = [];
-          try {
-            fetched = await api.recentlyAdded(
-              host: activeHost,
-              session: currentSession,
-              customHosts: customHostSet,
-            );
-          } catch (_) {
-            // Fallback to search ordered by recently added when mirror lacks /recently.
-          }
-          if (fetched.isEmpty) {
-            final year = DateTime.now().year;
-            final page = await api.search(
-              host: activeHost,
-              message: '$year',
-              filter: ZlibSearchFilter(
-                extensions: const {'epub'},
-                yearFrom: year - 1,
-                sort: ZlibSearchSort.recent,
-              ),
-              page: 1,
-              limit: 40,
-              session: currentSession,
-              customHosts: customHostSet,
-            );
-            fetched = page.books;
-          }
-          items = fetched;
-          break;
-      }
+            if (page.books.isEmpty && chip.fallbackQuery != null) {
+              page = await api.search(
+                host: host,
+                message: chip.fallbackQuery!,
+                filter: filter,
+                page: 1,
+                limit: 40,
+                session: currentSession,
+                customHosts: customHostSet,
+              );
+            }
+            return page.books;
+          case ZlibRankingTab.recent:
+            List<ZlibBook> fetched = [];
+            try {
+              fetched = await api.recentlyAdded(
+                host: host,
+                session: currentSession,
+                customHosts: customHostSet,
+              );
+            } catch (_) {
+              // Fallback to search ordered by recently added when mirror lacks /recently.
+            }
+            if (fetched.isEmpty) {
+              final year = DateTime.now().year;
+              final page = await api.search(
+                host: host,
+                message: '$year',
+                filter: ZlibSearchFilter(
+                  extensions: const {'epub'},
+                  yearFrom: year - 1,
+                  sort: ZlibSearchSort.recent,
+                ),
+                page: 1,
+                limit: 40,
+                session: currentSession,
+                customHosts: customHostSet,
+              );
+              fetched = page.books;
+            }
+            return fetched;
+        }
+      });
 
       final seen = <String>{};
       final deduped = items.where((b) => seen.add(b.ref)).toList();
@@ -748,25 +1029,37 @@ class ZlibState extends ChangeNotifier {
         '${tempRoot.path}${Platform.pathSeparator}zlib_dl_$taskId.${targetExt.isEmpty ? 'bin' : targetExt}',
       );
 
-      final downloaded = await api.downloadBookFile(
-        host: activeHost,
-        id: targetId,
-        hash: targetHash,
-        fallbackFileName: book.title,
-        extension: targetExt,
-        session: session,
-        outputFile: tempFile,
-        customHosts: customHostSet,
-        cancelToken: cancelToken,
-        onProgress: (received, total, bps) {
+      final downloaded = await runWithMirrorFailover<ZlibDownloadedFile>(
+        (host) => api.downloadBookFile(
+          host: host,
+          id: targetId,
+          hash: targetHash,
+          fallbackFileName: book.title,
+          extension: targetExt,
+          session: session,
+          outputFile: tempFile,
+          customHosts: customHostSet,
+          cancelToken: cancelToken,
+          onProgress: (received, total, bps) {
+            _updateTask(
+              taskId,
+              (t) => t.copyWith(
+                status: ZlibDownloadStatus.downloading,
+                bytesReceived: received,
+                totalBytes: total ?? t.totalBytes,
+                bytesPerSecond: bps,
+                phaseText: '正在下载…',
+              ),
+            );
+          },
+        ),
+        onSwitchMirror: (nextHost) {
           _updateTask(
             taskId,
             (t) => t.copyWith(
-              status: ZlibDownloadStatus.downloading,
-              bytesReceived: received,
-              totalBytes: total ?? t.totalBytes,
-              bytesPerSecond: bps,
-              phaseText: '正在下载…',
+              status: ZlibDownloadStatus.resolving,
+              clearSpeed: true,
+              phaseText: '原镜像异常，已自动切至 $nextHost 重试…',
             ),
           );
         },

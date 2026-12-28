@@ -104,14 +104,16 @@ class _BookstorePageState extends State<BookstorePage> {
 
     try {
       final targetPage = reset ? 1 : _searchPage + 1;
-      final res = await zlib.api.search(
-        host: zlib.activeHost,
-        message: q,
-        filter: _filter,
-        page: targetPage,
-        limit: 50,
-        session: zlib.currentSession,
-        customHosts: zlib.customHostSet,
+      final res = await zlib.runWithMirrorFailover(
+        (host) => zlib.api.search(
+          host: host,
+          message: q,
+          filter: _filter,
+          page: targetPage,
+          limit: 50,
+          session: zlib.currentSession,
+          customHosts: zlib.customHostSet,
+        ),
       );
       if (!mounted || runId != _searchRunId) return;
       final existingRefs = _searchResults.map((b) => b.ref).toSet();
@@ -249,8 +251,8 @@ class _BookstorePageState extends State<BookstorePage> {
                                   ? '优选镜像…'
                                   : (hostCheck?.isHealthy == true &&
                                           hostCheck?.latencyMs != null
-                                      ? '${zlib.activeHost} · ${hostCheck!.latencyMs}ms'
-                                      : zlib.activeHost),
+                                      ? '${zlib.isActiveHostPersonal ? '专属 · ' : ''}${zlib.activeHost} · ${hostCheck!.latencyMs}ms'
+                                      : '${zlib.isActiveHostPersonal ? '专属 · ' : ''}${zlib.activeHost}'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(

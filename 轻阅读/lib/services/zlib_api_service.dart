@@ -69,6 +69,7 @@ class ZlibApiService {
   Future<ZlibDomainCheck> probeHost(
     String rawHost, {
     Set<String> customHosts = const {},
+    bool allowUnlisted = false,
     Duration timeout = const Duration(seconds: 8),
   }) async {
     final host = ZlibDomainPolicy.normalizeHostInput(rawHost);
@@ -80,7 +81,8 @@ class ZlibApiService {
         checkedAt: DateTime.now(),
       );
     }
-    if (!ZlibDomainPolicy.isAllowed(host, customHosts: customHosts)) {
+    if (!allowUnlisted &&
+        !ZlibDomainPolicy.isAllowed(host, customHosts: customHosts)) {
       return ZlibDomainCheck(
         host: host,
         status: ZlibDomainStatus.invalid,
@@ -196,12 +198,29 @@ class ZlibApiService {
                 domains.any(ZlibDomainPolicy.isKnownDomainFamily)) {
               sw.stop();
               final latency = sw.elapsedMilliseconds.clamp(1, 99999);
+              final discovered = <String>{};
+              if (respondingHost != host &&
+                  !ZlibDomainPolicy.isAllowed(respondingHost,
+                      customHosts: customHosts) &&
+                  !_isLikelyThirdPartyProxy(respondingHost)) {
+                discovered.add(respondingHost);
+              }
+              for (final rawD in domains) {
+                final norm = ZlibDomainPolicy.normalizeHostInput(rawD);
+                if (norm != null &&
+                    !ZlibDomainPolicy.isAllowed(norm,
+                        customHosts: customHosts) &&
+                    !_isLikelyThirdPartyProxy(norm)) {
+                  discovered.add(norm);
+                }
+              }
               return ZlibDomainCheck(
                 host: host,
                 status: ZlibDomainStatus.healthy,
                 detail: respondingHost != host ? '跳转至 $respondingHost' : '',
                 respondingHost: respondingHost,
                 latencyMs: latency,
+                discoveredHosts: discovered.toList(),
                 checkedAt: DateTime.now(),
               );
             }
@@ -402,6 +421,7 @@ class ZlibApiService {
         _asInt(user['dailyDownloadsCount']);
     final limit =
         _asInt(user['downloads_limit']) ?? _asInt(user['dailyDownloadLimit']);
+    final personal = _extractPersonalDomains(user);
     return session.copyWith(
       domain: exchange.responseHost,
       name: _asString(user['name']) ?? session.name,
@@ -409,7 +429,165 @@ class ZlibApiService {
       isPremium: _asBool(user['isPremium']),
       downloadsToday: used,
       downloadsLimit: limit,
+      personalDomains: personal.isNotEmpty ? personal : session.personalDomains,
     );
+  }
+
+  /// Fetches a remote mirror list (JSON object/array or plain text lines) anonymously.
+  /// Never sends any Z-Library account credentials.
+  Future<List<String>> fetchMirrorSubscription(
+    String rawUrl, {
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final trimmed = rawUrl.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty) {
+      throw const ZlibApiException(
+        '订阅地址无效，请输入完整的 https:// 或局域网 http:// 链接',
+        kind: ZlibErrorKind.parse,
+      );
+    }
+
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await client.getUrl(uri).timeout(timeout);
+      req.headers.set(HttpHeaders.userAgentHeader, userAgent);
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json, text/plain, */*');
+      final resp = await req.close().timeout(timeout);
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        await resp.drain<void>();
+        throw ZlibApiException(
+          '拉取镜像订阅失败（HTTP ${resp.statusCode}）',
+          kind: ZlibErrorKind.server,
+          httpStatus: resp.statusCode,
+        );
+      }
+      final body =
+          await _readBoundedUtf8(resp, maxBytes: 512 * 1024).timeout(timeout);
+      final hosts = parseMirrorSubscriptionText(body);
+      if (hosts.isEmpty) {
+        throw const ZlibApiException(
+          '订阅内容中未解析到有效 HTTPS 镜像域名',
+          kind: ZlibErrorKind.parse,
+        );
+      }
+      return hosts;
+    } on ZlibApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ZlibApiException(
+        '拉取镜像订阅超时，请检查网络连接',
+        kind: ZlibErrorKind.network,
+      );
+    } on SocketException catch (e) {
+      throw ZlibApiException(
+        '无法连接订阅地址：${e.osError?.message ?? '网络异常'}',
+        kind: ZlibErrorKind.network,
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Pure parser for remote mirror subscription payloads.
+  /// Supports:
+  /// 1. JSON array: `["z-lib.gd", "https://zlib.bz"]`
+  /// 2. JSON object: `{"mirrors": [...], "domains": [...], "official": [...], "community": [...]}`
+  /// 3. Plain text: one host or URL per line (`#` comments ignored)
+  static List<String> parseMirrorSubscriptionText(String raw) {
+    final cleaned = raw.replaceFirst('\uFEFF', '').trim();
+    if (cleaned.isEmpty) return const [];
+    final out = <String>[];
+    final seen = <String>{};
+
+    void addCandidate(dynamic item) {
+      if (item == null) return;
+      if (item is String) {
+        final norm = ZlibDomainPolicy.normalizeHostInput(item);
+        if (norm != null && seen.add(norm)) out.add(norm);
+      } else if (item is Map) {
+        for (final key in const ['domain', 'host', 'url']) {
+          final v = item[key];
+          if (v is String) {
+            final norm = ZlibDomainPolicy.normalizeHostInput(v);
+            if (norm != null && seen.add(norm)) out.add(norm);
+          }
+        }
+      }
+    }
+
+    if (cleaned.startsWith('{') || cleaned.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(cleaned);
+        if (decoded is List) {
+          for (final item in decoded) {
+            addCandidate(item);
+          }
+        } else if (decoded is Map) {
+          for (final key in const [
+            'mirrors',
+            'domains',
+            'hosts',
+            'official',
+            'community',
+          ]) {
+            final v = decoded[key];
+            if (v is List) {
+              for (final item in v) {
+                addCandidate(item);
+              }
+            }
+          }
+        }
+        return out;
+      } catch (_) {
+        // Fall through to line-by-line parsing if malformed JSON.
+      }
+    }
+
+    for (final line in const LineSplitter().convert(cleaned)) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty ||
+          trimmed.startsWith('#') ||
+          trimmed.startsWith('//')) {
+        continue;
+      }
+      final token = trimmed.split(RegExp(r'[\s,]+')).first;
+      addCandidate(token);
+    }
+    return out;
+  }
+
+  static List<String> _extractPersonalDomains(Map<String, dynamic> user) {
+    final raw = user['personalDomains'] ?? user['personal_domains'];
+    if (raw is! List) return const [];
+    final out = <String>[];
+    final seen = <String>{};
+    for (final item in raw) {
+      String? candidate;
+      if (item is String) {
+        candidate = item;
+      } else if (item is Map) {
+        candidate = _asString(item['domain']) ??
+            _asString(item['host']) ??
+            _asString(item['url']);
+      }
+      final norm = ZlibDomainPolicy.normalizeHostInput(candidate);
+      if (norm != null && seen.add(norm)) {
+        out.add(norm);
+      }
+    }
+    return out;
+  }
+
+  static bool _isLikelyThirdPartyProxy(String host) {
+    final h = host.toLowerCase();
+    return h.endsWith('.workers.dev') ||
+        h.endsWith('.pages.dev') ||
+        h.endsWith('.vercel.app') ||
+        h.endsWith('.netlify.app');
   }
 
   // ------------------------------------------------------------------ Feeds & Search

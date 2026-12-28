@@ -53,12 +53,14 @@ class _ZlibBookDetailPageState extends State<ZlibBookDetailPage> {
   Future<void> _loadDetail() async {
     final zlib = widget.appState.zlib;
     try {
-      final full = await zlib.api.bookDetail(
-        host: zlib.activeHost,
-        id: _book.id,
-        hash: _book.hash,
-        session: zlib.currentSession,
-        customHosts: zlib.customHostSet,
+      final full = await zlib.runWithMirrorFailover(
+        (host) => zlib.api.bookDetail(
+          host: host,
+          id: _book.id,
+          hash: _book.hash,
+          session: zlib.currentSession,
+          customHosts: zlib.customHostSet,
+        ),
       );
       if (!mounted) return;
       setState(() {
@@ -73,12 +75,15 @@ class _ZlibBookDetailPageState extends State<ZlibBookDetailPage> {
   Future<void> _loadSimilar() async {
     final zlib = widget.appState.zlib;
     try {
-      final list = await zlib.api.similarBooks(
-        host: zlib.activeHost,
-        id: _book.id,
-        hash: _book.hash,
-        session: zlib.currentSession,
-        customHosts: zlib.customHostSet,
+      final list = await zlib.runWithMirrorFailover(
+        (host) => zlib.api.similarBooks(
+          host: host,
+          id: _book.id,
+          hash: _book.hash,
+          session: zlib.currentSession,
+          customHosts: zlib.customHostSet,
+        ),
+        maxFailovers: 1,
       );
       if (!mounted) return;
       setState(() {
@@ -768,12 +773,15 @@ class _FormatsPickerSheetState extends State<_FormatsPickerSheet> {
       sizeText: widget.book.sizeText,
     );
     try {
-      final list = await zlib.api.bookFormats(
-        host: zlib.activeHost,
-        id: widget.book.id,
-        hash: widget.book.hash,
-        session: zlib.currentSession!,
-        customHosts: zlib.customHostSet,
+      final list = await zlib.runWithMirrorFailover(
+        (host) => zlib.api.bookFormats(
+          host: host,
+          id: widget.book.id,
+          hash: widget.book.hash,
+          session: zlib.currentSession!,
+          customHosts: zlib.customHostSet,
+        ),
+        maxFailovers: 1,
       );
       final merged = <ZlibBookFormat>[currentFmt];
       for (final f in list) {

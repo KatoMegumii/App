@@ -1,0 +1,36 @@
+{
+  "description": "轻阅读 Z-Library 远程镜像热更新列表（修改此文件不会触发移动端重新编译，在 App 书城 → 顶部镜像 → 订阅/自定 → 同步最新镜像 即可生效）",
+  "official": [
+    "zlib.bz",
+    "librella.tw",
+    "lexlib.tw",
+    "lexlib.fi",
+    "bookabooki.fi",
+    "librella.fi",
+    "bookabooki.tw",
+    "z-lib.by",
+    "z-library.ec",
+    "z-library.website",
+    "z101.by",
+    "z-lib.gl",
+    "z-library.gy",
+    "z-lib.gd",
+    "z-library.qa",
+    "z-lib.fo",
+    "z-library.hn",
+    "z-lib.bz"
+  ],
+  "community": [
+    "bookroom.lifestyle",
+    "bibliotheca.world",
+    "bibliotheca.study",
+    "bibliotheca.lifestyle",
+    "luto.top",
+    "bibliotheca.life",
+    "anthology.lifestyle",
+    "bookorg.tech",
+    "booook.me",
+    "zkoo.site",
+    "libb.la"
+  ]
+}

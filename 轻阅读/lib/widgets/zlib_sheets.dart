@@ -477,13 +477,21 @@ class _ZlibMirrorSheet extends StatefulWidget {
 }
 
 class _ZlibMirrorSheetState extends State<_ZlibMirrorSheet> {
-  int _groupIndex = 0; // 0: official, 1: community, 2: custom
+  int _groupIndex = 0; // 0: official, 1: community, 2: subscribe & custom
   final _customCtrl = TextEditingController();
+  final _subUrlCtrl = TextEditingController();
   String? _customError;
+
+  @override
+  void initState() {
+    super.initState();
+    _subUrlCtrl.text = widget.appState.zlib.mirrorSubscriptionUrl;
+  }
 
   @override
   void dispose() {
     _customCtrl.dispose();
+    _subUrlCtrl.dispose();
     super.dispose();
   }
 
@@ -504,6 +512,221 @@ class _ZlibMirrorSheetState extends State<_ZlibMirrorSheet> {
     return list;
   }
 
+  Future<void> _syncSubscription() async {
+    final zlib = widget.appState.zlib;
+    try {
+      final count = await zlib.syncMirrorSubscription(_subUrlCtrl.text);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已同步远程镜像池，共导入 $count 个域名')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('同步失败：$e')),
+      );
+    }
+  }
+
+  Widget _buildHostCard({
+    required StudioPalette p,
+    required String host,
+    String? badgeText,
+    Color? badgeColor,
+    bool allowDelete = false,
+  }) {
+    final zlib = widget.appState.zlib;
+    final check = zlib.domainChecks[host];
+    final selected = host == zlib.activeHost;
+    final statusColor = switch (check?.status) {
+      ZlibDomainStatus.healthy => p.sage,
+      ZlibDomainStatus.diamwall || ZlibDomainStatus.challenged => Colors.orange,
+      ZlibDomainStatus.probing => p.accent,
+      null || ZlibDomainStatus.unknown => p.ink3,
+      _ => p.danger,
+    };
+    final statusText = check == null
+        ? '未检测'
+        : (check.isHealthy
+            ? '可用 · ${check.latencyMs ?? 0}ms${check.detail.isNotEmpty ? ' (${check.detail})' : ''}'
+            : '${check.status.label}${check.detail.isNotEmpty ? ' · ${check.detail}' : ''}');
+
+    return Material(
+      color: selected ? p.accentSoft.withValues(alpha: 0.4) : p.surface,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () async {
+          await zlib.selectMirror(host, lockManual: false);
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('已切换到镜像 $host'),
+              duration: const Duration(milliseconds: 1200),
+            ),
+          );
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: selected ? p.accent : p.border),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: statusColor,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            host,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight:
+                                  selected ? FontWeight.w700 : FontWeight.w500,
+                              color: p.ink,
+                            ),
+                          ),
+                        ),
+                        if (badgeText != null) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: (badgeColor ?? p.accent)
+                                  .withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              badgeText,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: badgeColor ?? p.accent,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    Text(
+                      statusText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: statusColor),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: '单独体检',
+                icon: const Icon(Icons.network_check_rounded, size: 18),
+                onPressed: () => zlib.probeSingleMirror(host),
+              ),
+              if (allowDelete)
+                IconButton(
+                  tooltip: '删除',
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    size: 18,
+                    color: p.danger,
+                  ),
+                  onPressed: () => zlib.removeCustomMirror(host),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDiscoveredCard(StudioPalette p, String host) {
+    final zlib = widget.appState.zlib;
+    final check = zlib.domainChecks[host];
+    final statusText = check == null
+        ? '未体检 · 采纳前不会发送账号凭据'
+        : (check.isHealthy
+            ? '可用 · ${check.latencyMs ?? 0}ms'
+            : '${check.status.label}${check.detail.isNotEmpty ? ' · ${check.detail}' : ''}');
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: p.surfaceSoft,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.explore_outlined, size: 17, color: p.accent),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  host,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: p.ink,
+                  ),
+                ),
+                Text(
+                  statusText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: check?.isHealthy == true ? p.sage : p.ink3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: '匿名体检',
+            icon: const Icon(Icons.network_check_rounded, size: 17),
+            onPressed: () => zlib.probeSingleMirror(host, allowUnlisted: true),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            onPressed: () => zlib.adoptDiscoveredHost(host, switchNow: true),
+            child: const Text('采纳', style: TextStyle(fontSize: 12)),
+          ),
+          IconButton(
+            tooltip: '忽略',
+            icon: Icon(Icons.close_rounded, size: 16, color: p.ink3),
+            onPressed: () => zlib.dismissDiscoveredHost(host),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = StudioPalette.of(context);
@@ -512,15 +735,14 @@ class _ZlibMirrorSheetState extends State<_ZlibMirrorSheet> {
     return AnimatedBuilder(
       animation: zlib,
       builder: (context, _) {
-        final hosts = switch (_groupIndex) {
-          0 => _sortedHosts(ZlibDomainPolicy.defaultProbeHosts),
-          1 => _sortedHosts(ZlibDomainPolicy.communityMirrorHosts),
-          _ => _sortedHosts(zlib.customHosts),
-        };
         final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+        final extraCount = zlib.personalHosts.length +
+            zlib.subscribedHosts.length +
+            zlib.customHosts.length +
+            zlib.discoveredHosts.length;
 
         return SizedBox(
-          height: MediaQuery.sizeOf(context).height * 0.82,
+          height: MediaQuery.sizeOf(context).height * 0.86,
           child: Padding(
             padding: EdgeInsets.fromLTRB(18, 14, 18, 16 + bottomInset),
             child: Column(
@@ -535,7 +757,7 @@ class _ZlibMirrorSheetState extends State<_ZlibMirrorSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '镜像域名管理',
+                            '镜像域名与热更新',
                             style: TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.w700,
@@ -543,7 +765,9 @@ class _ZlibMirrorSheetState extends State<_ZlibMirrorSheet> {
                             ),
                           ),
                           Text(
-                            '当前：${zlib.activeHost} · 内置 34 官方 + 32 社区镜像',
+                            '当前：${zlib.activeHost}${zlib.isActiveHostPersonal ? '（专属）' : ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 11.5, color: p.ink3),
                           ),
                         ],
@@ -562,7 +786,7 @@ class _ZlibMirrorSheetState extends State<_ZlibMirrorSheet> {
                                   content: Text(
                                     best != null
                                         ? '已优选最快镜像：${best.host} (${best.latencyMs}ms)'
-                                        : '未检测到直连可用镜像，请检查网络或代理',
+                                        : '未检测到直连可用镜像，可尝试「订阅/自定义」拉取远程列表',
                                   ),
                                 ),
                               );
@@ -578,16 +802,17 @@ class _ZlibMirrorSheetState extends State<_ZlibMirrorSheet> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
                   title: const Text(
-                    '启动/故障时自动优选可用镜像',
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+                    '启动与请求故障时自动无感换镜',
+                    style:
+                        TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
                   ),
                   subtitle: Text(
-                    '关闭后会锁定当前手动选中的镜像',
+                    '镜像超时或拦截时自动切下一个可用域重试，优先账号专属域名',
                     style: TextStyle(fontSize: 11.5, color: p.ink3),
                   ),
                   value: zlib.autoSwitchMirror,
@@ -600,170 +825,273 @@ class _ZlibMirrorSheetState extends State<_ZlibMirrorSheet> {
                     const ButtonSegment(value: 1, label: Text('社区 (32)')),
                     ButtonSegment(
                       value: 2,
-                      label: Text('自定义 (${zlib.customHosts.length})'),
+                      label: Text(
+                        extraCount > 0 ? '订阅/自定 ($extraCount)' : '订阅/自定',
+                      ),
                     ),
                   ],
                   selected: {_groupIndex},
                   onSelectionChanged: (s) =>
                       setState(() => _groupIndex = s.first),
                 ),
-                if (_groupIndex == 2) ...[
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _customCtrl,
-                          decoration: InputDecoration(
-                            hintText: '输入 HTTPS 域名，如 my-zlib.example',
-                            errorText: _customError,
-                            border: const OutlineInputBorder(),
-                            isDense: true,
+                const SizedBox(height: 10),
+                if (_groupIndex == 0 || _groupIndex == 1)
+                  Expanded(
+                    child: ListView(
+                      children: [
+                        if (_groupIndex == 0 &&
+                            zlib.personalHosts.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Text(
+                              '当前账号专属私人域名（最稳定）',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: p.sage,
+                              ),
+                            ),
+                          ),
+                          ..._sortedHosts(zlib.personalHosts).map(
+                            (h) => Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: _buildHostCard(
+                                p: p,
+                                host: h,
+                                badgeText: '账号专属',
+                                badgeColor: p.sage,
+                              ),
+                            ),
+                          ),
+                          const Divider(height: 18),
+                        ],
+                        ..._sortedHosts(
+                          _groupIndex == 0
+                              ? ZlibDomainPolicy.defaultProbeHosts
+                              : ZlibDomainPolicy.communityMirrorHosts,
+                        ).map(
+                          (h) => Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: _buildHostCard(p: p, host: h),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () async {
-                          final err =
-                              await zlib.addCustomMirror(_customCtrl.text);
-                          if (!mounted) return;
-                          setState(() => _customError = err);
-                          if (err == null) _customCtrl.clear();
-                        },
-                        child: const Text('添加'),
-                      ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 10),
-                Expanded(
-                  child: hosts.isEmpty
-                      ? Center(
-                          child: Text(
-                            '暂无自定义镜像',
-                            style: TextStyle(color: p.ink3),
+                      ],
+                    ),
+                  )
+                else
+                  Expanded(
+                    child: ListView(
+                      children: [
+                        // 1. Remote Mirror Subscription
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: p.surface,
+                            borderRadius: BorderRadius.circular(13),
+                            border: Border.all(color: p.border),
                           ),
-                        )
-                      : ListView.separated(
-                          itemCount: hosts.length,
-                          separatorBuilder: (_, __) =>
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(Icons.cloud_sync_outlined,
+                                      size: 17, color: p.accent),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    '远程镜像订阅（免重装 App 热更新）',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: p.ink,
+                                    ),
+                                  ),
+                                ],
+                              ),
                               const SizedBox(height: 6),
-                          itemBuilder: (_, idx) {
-                            final host = hosts[idx];
-                            final check = zlib.domainChecks[host];
-                            final selected = host == zlib.activeHost;
-                            final statusColor = switch (check?.status) {
-                              ZlibDomainStatus.healthy => p.sage,
-                              ZlibDomainStatus.diamwall ||
-                              ZlibDomainStatus.challenged =>
-                                Colors.orange,
-                              ZlibDomainStatus.probing => p.accent,
-                              null || ZlibDomainStatus.unknown => p.ink3,
-                              _ => p.danger,
-                            };
-                            final statusText = check == null
-                                ? '未检测'
-                                : (check.isHealthy
-                                    ? '可用 · ${check.latencyMs ?? 0}ms${check.detail.isNotEmpty ? ' (${check.detail})' : ''}'
-                                    : '${check.status.label}${check.detail.isNotEmpty ? ' · ${check.detail}' : ''}');
+                              Text(
+                                '支持 JSON 数组/对象或纯文本逐行域名；可指向你 GitHub 仓库的 zlib-mirrors.json 或 NAS 文件。',
+                                style: TextStyle(fontSize: 11.5, color: p.ink3),
+                              ),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _subUrlCtrl,
+                                style: const TextStyle(fontSize: 12.5),
+                                decoration: const InputDecoration(
+                                  hintText:
+                                      'https://raw.githubusercontent.com/.../zlib-mirrors.json',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                                onChanged: (v) =>
+                                    zlib.setMirrorSubscriptionUrl(v),
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      zlib.subscribedHosts.isEmpty
+                                          ? '尚未拉取远程列表'
+                                          : '已同步 ${zlib.subscribedHosts.length} 个远程镜像',
+                                      style: TextStyle(
+                                          fontSize: 11.5, color: p.ink2),
+                                    ),
+                                  ),
+                                  FilledButton.tonalIcon(
+                                    onPressed: zlib.syncingSubscription
+                                        ? null
+                                        : _syncSubscription,
+                                    icon: zlib.syncingSubscription
+                                        ? const SizedBox(
+                                            width: 14,
+                                            height: 14,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.sync_rounded,
+                                            size: 16),
+                                    label: Text(zlib.syncingSubscription
+                                        ? '同步中…'
+                                        : '同步最新镜像'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
 
-                            return Material(
-                              color: selected
-                                  ? p.accentSoft.withValues(alpha: 0.4)
-                                  : p.surface,
-                              borderRadius: BorderRadius.circular(12),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(12),
-                                onTap: () async {
-                                  await zlib.selectMirror(host,
-                                      lockManual: false);
-                                  if (!context.mounted) return;
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text('已切换到镜像 $host'),
-                                      duration:
-                                          const Duration(milliseconds: 1200),
-                                    ),
-                                  );
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 10,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: selected ? p.accent : p.border,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Container(
-                                        width: 8,
-                                        height: 8,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: statusColor,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              host,
-                                              style: TextStyle(
-                                                fontSize: 13.5,
-                                                fontWeight: selected
-                                                    ? FontWeight.w700
-                                                    : FontWeight.w500,
-                                                color: p.ink,
-                                              ),
-                                            ),
-                                            Text(
-                                              statusText,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 11.5,
-                                                color: statusColor,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: '单独体检',
-                                        icon: const Icon(
-                                          Icons.network_check_rounded,
-                                          size: 18,
-                                        ),
-                                        onPressed: () =>
-                                            zlib.probeSingleMirror(host),
-                                      ),
-                                      if (_groupIndex == 2)
-                                        IconButton(
-                                          tooltip: '删除',
-                                          icon: Icon(
-                                            Icons.delete_outline_rounded,
-                                            size: 18,
-                                            color: p.danger,
-                                          ),
-                                          onPressed: () =>
-                                              zlib.removeCustomMirror(host),
-                                        ),
-                                    ],
-                                  ),
+                        // 2. Manual custom mirror input
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _customCtrl,
+                                decoration: InputDecoration(
+                                  hintText: '手动添加 HTTPS 域名，如 new-zlib.sk',
+                                  errorText: _customError,
+                                  border: const OutlineInputBorder(),
+                                  isDense: true,
                                 ),
                               ),
-                            );
-                          },
+                            ),
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              onPressed: () async {
+                                final err = await zlib
+                                    .addCustomMirror(_customCtrl.text);
+                                if (!mounted) return;
+                                setState(() => _customError = err);
+                                if (err == null) _customCtrl.clear();
+                              },
+                              child: const Text('添加'),
+                            ),
+                          ],
                         ),
-                ),
+                        const SizedBox(height: 12),
+
+                        // 3. Account Personal Domains
+                        if (zlib.personalHosts.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Text(
+                              '账号专属域名 (${zlib.personalHosts.length})',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: p.sage,
+                              ),
+                            ),
+                          ),
+                          ..._sortedHosts(zlib.personalHosts).map(
+                            (h) => Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: _buildHostCard(
+                                p: p,
+                                host: h,
+                                badgeText: '专属',
+                                badgeColor: p.sage,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+
+                        // 4. Newly Discovered Candidates
+                        if (zlib.discoveredHosts.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Text(
+                              '体检新发现的候选域名 (${zlib.discoveredHosts.length})',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: p.accent,
+                              ),
+                            ),
+                          ),
+                          ...zlib.discoveredHosts
+                              .map((h) => _buildDiscoveredCard(p, h)),
+                          const SizedBox(height: 8),
+                        ],
+
+                        // 5. Custom Mirrors
+                        if (zlib.customHosts.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Text(
+                              '手动添加的镜像 (${zlib.customHosts.length})',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: p.ink2,
+                              ),
+                            ),
+                          ),
+                          ..._sortedHosts(zlib.customHosts).map(
+                            (h) => Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: _buildHostCard(
+                                p: p,
+                                host: h,
+                                badgeText: '自定义',
+                                allowDelete: true,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+
+                        // 6. Remote Subscribed Mirrors
+                        if (zlib.subscribedHosts.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Text(
+                              '远程订阅镜像 (${zlib.subscribedHosts.length})',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: p.ink2,
+                              ),
+                            ),
+                          ),
+                          ..._sortedHosts(zlib.subscribedHosts).map(
+                            (h) => Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: _buildHostCard(
+                                p: p,
+                                host: h,
+                                badgeText: '订阅',
+                                badgeColor: p.accent,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
               ],
             ),
           ),
