@@ -4,6 +4,7 @@ import '../services/display_rate_service.dart';
 import '../state/app_state.dart';
 import '../theme/studio_theme.dart';
 import '../widgets/reading_heatmap_card.dart';
+import '../widgets/zlib_sheets.dart';
 import 'appearance_settings_page.dart';
 import 'login_page.dart';
 import 'reader_page.dart';
@@ -232,6 +233,29 @@ class SettingsPage extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             child: Column(
               children: [
+                AnimatedBuilder(
+                  animation: appState.zlib,
+                  builder: (_, __) {
+                    final z = appState.zlib;
+                    final s = z.currentSession;
+                    final sub = z.isLoggedIn
+                        ? '${s!.displayName}${s.quotaKnown ? ' · 今日余 ${s.dailyRemaining}/${s.downloadsLimit}' : ''} · ${z.activeHost}'
+                        : '未登录 · 当前镜像 ${z.activeHost}（支持密码或 Cookie 导入）';
+                    return ListTile(
+                      leading: Icon(Icons.storefront_outlined, color: p.accent),
+                      title: const Text('Z-Library 电子书城账号与镜像'),
+                      subtitle: Text(
+                        sub,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: p.ink3),
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => showZlibAccountSheet(context, appState),
+                    );
+                  },
+                ),
+                const Divider(height: 1, indent: 56),
                 ListTile(
                   leading: Icon(Icons.extension_outlined, color: p.accent),
                   title: const Text('书源管理与在线调试'),

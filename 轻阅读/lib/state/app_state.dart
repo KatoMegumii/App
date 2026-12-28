@@ -11,6 +11,7 @@ import '../services/font_manager.dart';
 import '../services/offline_cache_service.dart';
 import '../services/read_api_service.dart';
 import '../services/ws_sync_service.dart';
+import 'zlib_state.dart';
 
 class SeedColorOption {
   final String name;
@@ -53,6 +54,7 @@ class AppState extends ChangeNotifier {
   static const _kDailyReadSecondsKey = 'daily_read_seconds_v1';
 
   final ReadApiService api = ReadApiService();
+  final ZlibState zlib = ZlibState();
   final FontManager fontManager = FontManager();
   final OfflineCacheService offlineCache = OfflineCacheService();
   late final BookExportService exporter = BookExportService(offlineCache);
@@ -226,9 +228,11 @@ class AppState extends ChangeNotifier {
       } catch (_) {}
     }
 
-    // Pre-warm local cover file index & adaptive display refresh rate service.
+    // Pre-warm local cover file index, adaptive display refresh rate, and Z-Library bookstore state.
     await CoverCacheService.instance.init();
     await DisplayRateService.instance.init();
+    zlib.attachAppState(this);
+    await zlib.init();
 
     // Load cached bookshelf, groups & sources from local disk for instant cold start.
     if (isLoggedIn) {

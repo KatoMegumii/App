@@ -5,6 +5,7 @@ import '../state/app_state.dart';
 import '../theme/studio_theme.dart';
 import '../widgets/book_cover.dart';
 import 'book_detail_page.dart';
+import 'bookstore_page.dart';
 import 'reader_page.dart';
 
 class SearchPage extends StatefulWidget {
@@ -241,13 +242,34 @@ class _SearchPageState extends State<SearchPage> {
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
               child: Row(
                 children: [
-                  Text(
-                    _searching
-                        ? '正在聚合搜书 ($_completedSources/$_totalSources 源) · 已找到 ${_results.length} 本'
-                        : '搜索完成 · 共找到 ${_results.length} 本',
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                          color: cs.onSurfaceVariant,
+                  Expanded(
+                    child: Text(
+                      _searching
+                          ? '正在聚合搜书 ($_completedSources/$_totalSources 源) · 已找到 ${_results.length} 本'
+                          : '搜索完成 · 共找到 ${_results.length} 本',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => BookstorePage(
+                            appState: widget.appState,
+                            initialQuery: _queryCtrl.text.trim(),
+                          ),
                         ),
+                      );
+                    },
+                    icon: const Icon(Icons.storefront_outlined, size: 16),
+                    label: const Text('搜书城', style: TextStyle(fontSize: 12)),
                   ),
                 ],
               ),
@@ -421,6 +443,21 @@ class _SearchPageState extends State<SearchPage> {
             onPressed: () => _startSearch(_queryCtrl.text),
             icon: const Icon(Icons.travel_explore_rounded),
             label: Text('在全网书源中搜索「${_queryCtrl.text.trim()}」'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => BookstorePage(
+                    appState: widget.appState,
+                    initialQuery: _queryCtrl.text.trim(),
+                  ),
+                ),
+              );
+            },
+            icon: const Icon(Icons.storefront_outlined),
+            label: Text('在 Z-Library 电子书城中搜索「${_queryCtrl.text.trim()}」'),
           ),
           const SizedBox(height: 18),
           Text(

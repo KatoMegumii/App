@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'pages/bookshelf_page.dart';
+import 'pages/bookstore_page.dart';
 import 'pages/login_page.dart';
 import 'pages/nas_warehouse_page.dart';
 import 'pages/search_page.dart';
@@ -161,6 +162,7 @@ class _HomeShellState extends State<HomeShell> {
         appState: widget.appState,
         onOpenSearch: _openSearch,
       ),
+      BookstorePage(appState: widget.appState),
       SettingsPage(appState: widget.appState),
     ];
 
@@ -224,6 +226,11 @@ class _HomeShellState extends State<HomeShell> {
                           icon: Icon(Icons.library_books_outlined),
                           selectedIcon: Icon(Icons.library_books_rounded),
                           label: '书库',
+                        ),
+                        NavigationDestination(
+                          icon: Icon(Icons.storefront_outlined),
+                          selectedIcon: Icon(Icons.storefront_rounded),
+                          label: '书城',
                         ),
                         NavigationDestination(
                           icon: Icon(Icons.person_outline_rounded),
@@ -409,6 +416,13 @@ class _DesktopSidebar extends StatelessWidget {
                 selected: selectedIndex == 1,
                 onTap: () => onSelect(1),
               ),
+              _SidebarNavItem(
+                icon: Icons.storefront_outlined,
+                selectedIcon: Icons.storefront_rounded,
+                label: '电子书城',
+                selected: selectedIndex == 2,
+                onTap: () => onSelect(2),
+              ),
               const SizedBox(height: 12),
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
@@ -426,8 +440,8 @@ class _DesktopSidebar extends StatelessWidget {
                 icon: Icons.tune_rounded,
                 selectedIcon: Icons.tune_rounded,
                 label: '我的与书源',
-                selected: selectedIndex == 2,
-                onTap: () => onSelect(2),
+                selected: selectedIndex == 3,
+                onTap: () => onSelect(3),
               ),
               const Spacer(),
               Container(
